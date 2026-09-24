@@ -1,0 +1,111 @@
+// StudyAI database schema (SQLite via Prisma)
+//
+// NOTE: Prisma 5's SQLite connector has no native Json type, so every JSON
+// payload is stored as a String (see server/src/util/json.js) and parsed in
+// the routes.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String        @id @default(cuid())
+  email        String        @unique
+  password     String
+  name         String
+  createdAt    DateTime      @default(now())
+
+  books        Book[]
+  quizResults  QuizResult[]
+  chatMessages ChatMessage[]
+}
+
+model Book {
+  id               String   @id @default(cuid())
+  title            String
+  author           String?
+  totalPages       Int
+  pages            String   @default("[]") // JSON: [{ n: number, text: string }]
+  coverDataUrl     String? // small base64 jpeg thumbnail
+  coverColor       String   @default("#6366f1")
+  contentStartPage Int      @default(1)
+  chapters         String? // JSON: [{ title, startPage, endPage }]
+  subject          String? // course / subject the book belongs to, e.g. "Biology 101"
+  initialized      Boolean  @default(false)
+  createdAt        DateTime @default(now())
+
+  userId           String
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  quizzes          Quiz[]
+  quizResults      QuizResult[]
+  chatMessages     ChatMessage[]
+
+  @@index([userId])
+}
+
+model Quiz {
+  id         String   @id @default(cuid())
+  title      String?
+  startPage  Int
+  endPage    Int
+  count      Int
+  types      String // comma separated: "multiple_choice,true_false,..."
+  difficulty String
+  subject    String? // subject/course context used by the generator
+  timerMin   Int?
+  status     String   @default("pending") // pending | done | failed
+  questions  String? // JSON: [{ id, type, difficulty, stem, options, answer, explanation, page }]
+  error      String?
+  createdAt  DateTime @default(now())
+
+  bookId     String
+  book       Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
+
+  results    QuizResult[]
+
+  @@index([bookId])
+}
+
+model QuizResult {
+  id         String   @id @default(cuid())
+  score      Int
+  total      Int
+  percentage Float
+  answers    String   @default("{}") // JSON: user's answer per question index
+  wrongIds   String   @default("[]") // JSON: 0-based indices of wrong answers
+  timeTaken  Int? // seconds
+  createdAt  DateTime @default(now())
+
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  quizId     String?
+  quiz       Quiz?    @relation(fields: [quizId], references: [id], onDelete: Cascade)
+
+  bookId     String?
+  book       Book?    @relation(fields: [bookId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model ChatMessage {
+  id        String   @id @default(cuid())
+  role      String // user | model
+  content   String
+  pages     String? // JSON: [page numbers]
+  createdAt DateTime @default(now())
+
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  bookId    String
+  book      Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}

@@ -1,0 +1,33 @@
+# Render Blueprint — deploys StudyAI as ONE free web service
+# (the built frontend is served by the Express API on the same domain).
+#
+# To use: push this repo to GitHub, then in the Render dashboard click
+# "New -> Blueprint" and paste the repo URL. It will create the service.
+# Afterwards fill in the private env vars (marked sync: false) in the
+# Render dashboard: JWT_SECRET, GEMINI_API_KEY, CLIENT_ORIGIN.
+services:
+  - type: web
+    name: studyai
+    runtime: node
+    plan: free
+    rootDir: server
+    buildCommand: |
+      npm install
+      npx prisma generate
+      cd ../client && npm install && npm run build
+    startCommand: npx prisma db push && node src/index.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        value: file:./dev.db
+      - key: GEMINI_MODEL
+        value: gemini-3.6-flash
+      - key: JWT_SECRET
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_DAILY_LIMIT
+        sync: false
+      - key: CLIENT_ORIGIN
+        sync: false

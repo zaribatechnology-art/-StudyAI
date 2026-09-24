@@ -1,0 +1,100 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 240 25% 98%;
+    --foreground: 240 15% 10%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 15% 10%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 15% 10%;
+    --primary: 245 70% 60%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 240 6% 94%;
+    --secondary-foreground: 240 15% 12%;
+    --muted: 240 8% 93%;
+    --muted-foreground: 240 5% 42%;
+    --accent: 250 90% 96%;
+    --accent-foreground: 245 70% 40%;
+    --destructive: 0 72% 54%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 152 70% 42%;
+    --warning: 38 95% 50%;
+    --border: 240 8% 88%;
+    --input: 240 8% 84%;
+    --ring: 245 70% 60%;
+    --radius: 0.75rem;
+  }
+
+  .dark {
+    --background: 240 20% 6%;
+    --foreground: 240 12% 92%;
+    --card: 240 18% 9%;
+    --card-foreground: 240 12% 92%;
+    --popover: 240 18% 9%;
+    --popover-foreground: 240 12% 92%;
+    --primary: 245 85% 70%;
+    --primary-foreground: 240 20% 6%;
+    --secondary: 240 15% 14%;
+    --secondary-foreground: 240 12% 92%;
+    --muted: 240 14% 13%;
+    --muted-foreground: 240 8% 62%;
+    --accent: 245 40% 18%;
+    --accent-foreground: 245 90% 75%;
+    --destructive: 0 68% 54%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 152 65% 48%;
+    --warning: 40 90% 55%;
+    --border: 240 15% 17%;
+    --input: 240 15% 22%;
+    --ring: 245 85% 70%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "rlig" 1, "calt" 1;
+  }
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+@layer utilities {
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  .glass {
+    backdrop-filter: blur(12px);
+  }
+}
+
+/* Slim, theme-aware scrollbars */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: hsl(var(--muted-foreground) / 0.3);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: hsl(var(--muted-foreground) / 0.55);
+  background-clip: content-box;
+  border: 2px solid transparent;
+}
