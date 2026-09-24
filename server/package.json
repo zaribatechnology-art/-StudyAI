@@ -22,11 +22,10 @@
     "jimp": "^0.22.12",
     "jsonwebtoken": "^9.0.2",
     "multer": "^1.4.5-lts.1",
+    "prisma": "^5.22.0",
     "zod": "^3.23.8"
   },
-  "devDependencies": {
-    "prisma": "^5.22.0"
-  },
+  "devDependencies": {},
   "allowScripts": {
     "@prisma/client@5.22.0": true,
     "prisma@5.22.0": true,
