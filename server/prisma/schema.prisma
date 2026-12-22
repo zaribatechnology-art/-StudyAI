@@ -1,15 +1,14 @@
-// StudyAI database schema (SQLite via Prisma)
+// StudyAI database schema (PostgreSQL via Prisma)
 //
-// NOTE: Prisma 5's SQLite connector has no native Json type, so every JSON
-// payload is stored as a String (see server/src/util/json.js) and parsed in
-// the routes.
+// JSON payloads are stored as strings (see server/src/util/json.js) and parsed
+// in the routes, so the same schema works with SQLite for local tests too.
 
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 

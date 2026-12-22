@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
@@ -13,11 +13,26 @@ test("study workflow", async (t) => {
   process.env.JWT_SECRET = crypto.randomUUID();
   process.env.GROQ_API_KEY = "local-test";
   process.env.NODE_ENV = "test";
+  const schemaDir = mkdtempSync(join(process.cwd(), ".test-schema-"));
+  const schemaPath = join(schemaDir, "schema.prisma");
+  const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8").replace(
+    'provider = "postgresql"',
+    'provider = "sqlite"',
+  );
+  writeFileSync(schemaPath, schema);
   execFileSync(process.execPath, [
     "node_modules/prisma/build/index.js",
     "db",
     "push",
+    "--schema",
+    schemaPath,
     "--skip-generate",
+  ]);
+  execFileSync(process.execPath, [
+    "node_modules/prisma/build/index.js",
+    "generate",
+    "--schema",
+    schemaPath,
   ]);
   const { default: app } = await import("../src/index.js");
   const { prisma } = await import("../src/lib/prisma.js");
@@ -27,6 +42,7 @@ test("study workflow", async (t) => {
     server.close();
     await prisma.$disconnect();
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    rmSync(schemaDir, { recursive: true, force: true, maxRetries: 5 });
   });
   const base = `http://127.0.0.1:${server.address().port}/api`;
   async function request(path, token, body, status = 200) {

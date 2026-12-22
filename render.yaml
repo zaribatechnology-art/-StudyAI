@@ -3,11 +3,7 @@ services:
     name: studyai
     runtime: node
     rootDir: server
-    plan: starter
-    disk:
-      name: studyai-data
-      mountPath: /var/data
-      sizeGB: 1
+    plan: free
     healthCheckPath: /api/health
     buildCommand: npm ci && npm run db:generate
     startCommand: npm run db:push && npm start
@@ -15,7 +11,7 @@ services:
       - key: NODE_ENV
         value: production
       - key: DATABASE_URL
-        value: file:/var/data/studyai.db
+        sync: false
       - key: NODE_VERSION
         value: "24.19.0"
       - key: GROQ_MODEL
