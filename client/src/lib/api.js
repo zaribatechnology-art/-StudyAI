@@ -1,4 +1,5 @@
 const TOKEN_KEY = "studyai_token";
+const API_ORIGIN = import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, "") || "";
 
 const NO_INTERNET_MESSAGE =
   "No internet connection detected. Check your internet connection and try again.";
@@ -9,18 +10,32 @@ const NO_INTERNET_MESSAGE =
  */
 export function friendlyError(message) {
   const m = String(message || "");
-  if (/(fetch failed|failed to fetch|network error|load failed|network request failed|typeerror|econn|enotfound|enetunreach|etimedout|offline|socket hang up)/i.test(m)) {
+  if (
+    /(fetch failed|failed to fetch|network error|load failed|network request failed|typeerror|econn|enotfound|enetunreach|etimedout|offline|socket hang up)/i.test(
+      m,
+    )
+  ) {
     return NO_INTERNET_MESSAGE;
   }
-  if (/(googlegenerativeai error|error fetching from|failed to parse stream|at \S+\.?\w* \(\w+\.(js|mjs))/i.test(m)) {
+  if (
+    /(groqsdk|groq error|error fetching from|failed to parse stream|at \S+\.?\w* \(\w+\.(js|mjs))/i.test(
+      m,
+    )
+  ) {
     return "Something went wrong with the AI. Please try again.";
   }
   return m || "Something went wrong. Please try again.";
 }
 
 export function isNetworkError(message) {
-  return String(message || "").toLowerCase().includes("no internet") ||
-    String(message || "").toLowerCase().includes("internet connection");
+  return (
+    String(message || "")
+      .toLowerCase()
+      .includes("no internet") ||
+    String(message || "")
+      .toLowerCase()
+      .includes("internet connection")
+  );
 }
 
 export function getToken() {
@@ -32,6 +47,23 @@ export function setToken(token) {
   else localStorage.removeItem(TOKEN_KEY);
 }
 
+/**
+ * Registered by AuthContext so an expired/invalid JWT (401) anywhere in the app
+ * signs the user out and sends them back to /auth instead of silently failing.
+ */
+let unauthorizedHandler = null;
+export function setUnauthorizedHandler(fn) {
+  unauthorizedHandler = fn;
+}
+
+function handleUnauthorized(path, status) {
+  if (status !== 401) return false;
+  if (path === "/api/auth/login" || path === "/api/auth/register" || !getToken()) return false;
+  setToken(null);
+  unauthorizedHandler?.();
+  return true;
+}
+
 export async function api(path, opts = {}) {
   const { body, headers, ...rest } = opts;
   const h = { ...headers };
@@ -41,7 +73,7 @@ export async function api(path, opts = {}) {
 
   let res;
   try {
-    res = await fetch(path, {
+    res = await fetch(API_ORIGIN + path, {
       ...rest,
       headers: h,
       body: body ? (body instanceof FormData ? body : JSON.stringify(body)) : undefined,
@@ -57,11 +89,14 @@ export async function api(path, opts = {}) {
     try {
       data = JSON.parse(text);
     } catch {
-      data = {};
+      if (res.ok) throw new Error("Unexpected server response. Check the API address.");
     }
   }
   if (!res.ok) {
-    const err = new Error(friendlyError(data?.error || data?.message || `Request failed (${res.status})`));
+    handleUnauthorized(path, res.status);
+    const err = new Error(
+      friendlyError(data?.error || data?.message || `Request failed (${res.status})`),
+    );
     err.status = res.status;
     throw err;
   }
@@ -80,7 +115,7 @@ export async function streamEvents(path, { method = "GET", body, signal, onEvent
 
   let res;
   try {
-    res = await fetch(path, {
+    res = await fetch(API_ORIGIN + path, {
       method,
       headers,
       body: body ? JSON.stringify(body) : undefined,
@@ -99,9 +134,13 @@ export async function streamEvents(path, { method = "GET", body, signal, onEvent
     } catch {
       /* keep default */
     }
+    handleUnauthorized(path, res.status);
     throw new Error(friendlyError(message));
   }
 
+  if (!res.headers.get("content-type")?.includes("text/event-stream")) {
+    throw new Error("Could not start the live response. Please try again.");
+  }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -121,7 +160,8 @@ export async function streamEvents(path, { method = "GET", body, signal, onEvent
       let data = "";
       for (const line of block.split("\n")) {
         if (line.startsWith("event:")) event = line.slice(6).trim();
-        else if (line.startsWith("data:")) data += (data ? "\n" : "") + line.slice(5).replace(/^\s/, "");
+        else if (line.startsWith("data:"))
+          data += (data ? "\n" : "") + line.slice(5).replace(/^\s/, "");
       }
 
       let payload = data;

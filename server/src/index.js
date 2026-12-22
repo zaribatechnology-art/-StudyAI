@@ -1,19 +1,18 @@
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
-import fs from "node:fs";
-import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-// AI provider flakiness (timeouts, dropped streams) can surface as stray
-// unhandled rejections inside the SDK's stream parsers. Log them but never
-// let them take the whole server down.
-process.on("unhandledRejection", (reason) => {
-  console.error("Unhandled rejection:", reason);
-});
-process.on("uncaughtException", (err) => {
-  console.error("Uncaught exception:", err);
-});
+if (!process.env.DATABASE_URL || !process.env.JWT_SECRET) {
+  throw new Error("Set DATABASE_URL and JWT_SECRET before starting StudyAI");
+}
+if (process.env.NODE_ENV === "production") {
+  if (process.env.JWT_SECRET.length < 32 || process.env.JWT_SECRET.startsWith("change-me")) {
+    throw new Error("Set a random JWT_SECRET of at least 32 characters");
+  }
+  if (!process.env.GROQ_API_KEY?.trim()) throw new Error("Set GROQ_API_KEY for production");
+  if (!process.env.CLIENT_ORIGIN?.trim()) throw new Error("Set CLIENT_ORIGIN to the Vercel origin");
+}
 
 import authRoutes from "./routes/auth.js";
 import bookRoutes from "./routes/books.js";
@@ -25,15 +24,21 @@ import uploadRoutes from "./routes/upload.js";
 import usageRoutes from "./routes/usage.js";
 
 import { notFound, errorHandler } from "./middleware/error.js";
+import { requireAuth } from "./middleware/auth.js";
 
 const app = express();
 
 const origins = (process.env.CLIENT_ORIGIN || "http://localhost:5173")
   .split(",")
-  .map((o) => o.trim());
+  .map((o) => o.trim())
+  .filter(Boolean)
+  .map((o) => new URL(o).origin);
 
-app.use(cors({ origin: origins, credentials: true }));
-app.use(express.json({ limit: "80mb" }));
+app.use(cors({ origin: origins, maxAge: 600 }));
+app.disable("x-powered-by");
+app.use("/api/auth", express.json({ limit: "8kb" }));
+app.post("/api/books", requireAuth, express.json({ limit: "80mb" }));
+app.use(express.json({ limit: "2mb" }));
 
 app.get("/api/health", (_req, res) => res.json({ ok: true }));
 
@@ -46,26 +51,14 @@ app.use("/api", summaryRoutes);
 app.use("/api", uploadRoutes);
 app.use("/api", usageRoutes);
 
-// In production the built frontend is served by this same Express process, so
-// the app runs as ONE service with no CORS / env differences. In dev the Vite
-// server runs separately (and proxies /api) so there is nothing to serve here.
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const clientDist = path.join(__dirname, "../../client/dist");
-
-if (fs.existsSync(clientDist)) {
-  app.use(express.static(clientDist));
-  app.get("*", (req, res, next) => {
-    if (req.path.startsWith("/api")) return next();
-    res.sendFile(path.join(clientDist, "index.html"));
-  });
-}
-
 app.use(notFound);
 app.use(errorHandler);
 
 const port = process.env.PORT || 5000;
-app.listen(port, () => {
-  console.log(`StudyAI server running on http://localhost:${port}`);
-});
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  app.listen(port, () => {
+    console.log(`StudyAI server running on http://localhost:${port}`);
+  });
+}
 
 export default app;

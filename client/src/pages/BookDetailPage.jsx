@@ -11,11 +11,16 @@ import {
   Sparkles,
   ChevronRight,
   ListChecks,
+  Pencil,
+  Trash2,
+  PlayCircle,
+  RefreshCw,
 } from "lucide-react";
 
 import { api } from "@/lib/api";
 import { pct, timeAgo, cn } from "@/lib/utils";
 import { BookCover } from "@/components/BookCover";
+import ConfirmDialog from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -24,6 +29,14 @@ import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   Select,
   SelectContent,
@@ -76,13 +89,22 @@ export default function BookDetailPage() {
   const [summary, setSummary] = useState(null);
   const [summaryLoading, setSummaryLoading] = useState(false);
 
+  const [editOpen, setEditOpen] = useState(false);
+  const [editForm, setEditForm] = useState({
+    title: "",
+    author: "",
+    subject: "",
+    contentStartPage: 1,
+  });
+  const [pendingQuizDelete, setPendingQuizDelete] = useState(null);
+
   const maxPage = useMemo(
-    () => book ? (book.totalPages || Math.max(...(book.pages || []).map((p) => p.n), 1)) : 1,
-    [book]
+    () => (book ? book.totalPages || Math.max(...(book.pages || []).map((p) => p.n), 1) : 1),
+    [book],
   );
   const contentStart = useMemo(
     () => Math.min(Math.max(book?.contentStartPage || 1, 1), maxPage),
-    [book, maxPage]
+    [book, maxPage],
   );
 
   useEffect(() => {
@@ -129,6 +151,51 @@ export default function BookDetailPage() {
     },
   });
 
+  const saveBook = useMutation({
+    mutationFn: (body) => api(`/api/books/${id}`, { method: "PATCH", body }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["book", id] });
+      qc.invalidateQueries({ queryKey: ["books"] });
+      setEditOpen(false);
+      toast.success("Book updated");
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  const analyzeMutation = useMutation({
+    mutationFn: () => api(`/api/books/${id}/analyze`, { method: "POST" }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["book", id] });
+      qc.invalidateQueries({ queryKey: ["books"] });
+      qc.invalidateQueries({ queryKey: ["usage"] });
+      toast.success("AI analysis complete");
+    },
+    onError: (err) => {
+      toast.error(err.message);
+      qc.invalidateQueries({ queryKey: ["usage"] });
+    },
+  });
+
+  const deleteQuiz = useMutation({
+    mutationFn: (quizId) => api(`/api/quizzes/${quizId}`, { method: "DELETE" }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["book-quizzes", id] });
+      setPendingQuizDelete(null);
+      toast.success("Quiz deleted");
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  const openEdit = () => {
+    setEditForm({
+      title: book?.title || "",
+      author: book?.author || "",
+      subject: book?.subject || "",
+      contentStartPage: book?.contentStartPage || 1,
+    });
+    setEditOpen(true);
+  };
+
   const chapters = Array.isArray(book?.chapters) ? book.chapters : [];
   const quizzes = quizData?.quizzes || [];
   const attempts = resultsData?.results || [];
@@ -171,9 +238,15 @@ export default function BookDetailPage() {
           </div>
           {book.author && <p className="text-muted-foreground">by {book.author}</p>}
           <div className="flex flex-wrap gap-2 text-sm text-muted-foreground">
-            <Badge variant="secondary"><BookText className="h-3 w-3" /> {maxPage} pages</Badge>
+            <Badge variant="secondary">
+              <BookText className="h-3 w-3" /> {maxPage} pages
+            </Badge>
             <Badge variant="outline">Content starts at p.{book.contentStartPage}</Badge>
-            {chapters.length > 0 && <Badge variant="outline"><Layers className="h-3 w-3" /> {chapters.length} chapters</Badge>}
+            {chapters.length > 0 && (
+              <Badge variant="outline">
+                <Layers className="h-3 w-3" /> {chapters.length} chapters
+              </Badge>
+            )}
           </div>
           <div className="flex flex-wrap gap-2 pt-2">
             <Button variant="outline" size="sm" onClick={() => navigate(`/books/${id}/chat`)}>
@@ -182,33 +255,50 @@ export default function BookDetailPage() {
             <Button variant="outline" size="sm" onClick={() => navigate(`/books/${id}/flashcards`)}>
               <Layers className="h-4 w-4" /> Flashcards
             </Button>
+            <Button variant="outline" size="sm" onClick={openEdit}>
+              <Pencil className="h-4 w-4" /> Edit details
+            </Button>
           </div>
         </div>
       </div>
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
-          <TabsTrigger value="quiz" className="gap-1.5"><ListChecks className="h-4 w-4" /> Quiz</TabsTrigger>
-          <TabsTrigger value="chapters" className="gap-1.5"><BookText className="h-4 w-4" /> Chapters</TabsTrigger>
-          <TabsTrigger value="summary" className="gap-1.5"><Sparkles className="h-4 w-4" /> Summary</TabsTrigger>
+          <TabsTrigger value="quiz" className="gap-1.5">
+            <ListChecks className="h-4 w-4" /> Quiz
+          </TabsTrigger>
+          <TabsTrigger value="chapters" className="gap-1.5">
+            <BookText className="h-4 w-4" /> Chapters
+          </TabsTrigger>
+          <TabsTrigger value="summary" className="gap-1.5">
+            <Sparkles className="h-4 w-4" /> Summary
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="quiz" className="space-y-4">
           <Card>
             <CardHeader>
               <CardTitle className="text-lg">Create a quiz</CardTitle>
-              <CardDescription>Tell us the subject and topics — the AI studies the content like a professor and writes questions from the real material.</CardDescription>
+              <CardDescription>
+                Tell us the subject and topics — the AI studies the content like a professor and
+                writes questions from the real material.
+              </CardDescription>
             </CardHeader>
             <CardContent className="space-y-6">
               <div className="space-y-1.5">
-                <Label htmlFor="subject">Subject / course <span className="text-muted-foreground">(optional)</span></Label>
+                <Label htmlFor="subject">
+                  Subject / course <span className="text-muted-foreground">(optional)</span>
+                </Label>
                 <Input
                   id="subject"
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
                   placeholder="e.g. Biology 101, Cell Biology, Economics 201…"
                 />
-                <p className="text-xs text-muted-foreground">Questions will follow this course's terminology and focus. Leave blank to let the AI detect it.</p>
+                <p className="text-xs text-muted-foreground">
+                  Questions will follow this course's terminology and focus. Leave blank to let the
+                  AI detect it.
+                </p>
               </div>
 
               {chapters.length > 0 && (
@@ -216,7 +306,10 @@ export default function BookDetailPage() {
                   <div className="flex items-center justify-between">
                     <Label>Topics to focus on</Label>
                     {selectedTopics.length > 0 && (
-                      <button onClick={() => setSelectedTopics([])} className="text-xs font-medium text-primary hover:underline">
+                      <button
+                        onClick={() => setSelectedTopics([])}
+                        className="text-xs font-medium text-primary hover:underline"
+                      >
                         Clear ({selectedTopics.length})
                       </button>
                     )}
@@ -230,7 +323,9 @@ export default function BookDetailPage() {
                           onClick={() => toggleTopic(c.title)}
                           className={cn(
                             "rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
-                            on ? "border-primary bg-primary/10 text-primary" : "border-input hover:border-primary/50"
+                            on
+                              ? "border-primary bg-primary/10 text-primary"
+                              : "border-input hover:border-primary/50",
                           )}
                         >
                           {c.title}
@@ -239,7 +334,9 @@ export default function BookDetailPage() {
                     })}
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    {selectedTopics.length ? "Questions will be generated ONLY from these topics." : "No selection = the AI studies the whole book and covers every topic evenly."}
+                    {selectedTopics.length
+                      ? "Questions will be generated ONLY from these topics."
+                      : "No selection = the AI studies the whole book and covers every topic evenly."}
                   </p>
                 </div>
               )}
@@ -253,17 +350,23 @@ export default function BookDetailPage() {
                     onClick={() => setRangeMode("auto")}
                     className={cn(
                       "rounded-lg border p-3 text-left text-sm transition-colors",
-                      rangeMode === "auto" ? "border-primary bg-primary/10" : "border-input hover:border-primary/50"
+                      rangeMode === "auto"
+                        ? "border-primary bg-primary/10"
+                        : "border-input hover:border-primary/50",
                     )}
                   >
                     <p className="font-medium">Whole content</p>
-                    <p className="text-xs text-muted-foreground">Skips cover/TOC/preface — from p.{contentStart} to p.{maxPage}</p>
+                    <p className="text-xs text-muted-foreground">
+                      Skips cover/TOC/preface — from p.{contentStart} to p.{maxPage}
+                    </p>
                   </button>
                   <button
                     onClick={() => setRangeMode("custom")}
                     className={cn(
                       "rounded-lg border p-3 text-left text-sm transition-colors",
-                      rangeMode === "custom" ? "border-primary bg-primary/10" : "border-input hover:border-primary/50"
+                      rangeMode === "custom"
+                        ? "border-primary bg-primary/10"
+                        : "border-input hover:border-primary/50",
                     )}
                   >
                     <p className="font-medium">Custom pages</p>
@@ -274,23 +377,56 @@ export default function BookDetailPage() {
                   <div className="space-y-2 rounded-xl border bg-muted/30 p-3">
                     <div className="flex items-center justify-between">
                       <Label>Page range</Label>
-                      <span className="text-sm font-medium text-primary">{startPage} – {endPage}</span>
+                      <span className="text-sm font-medium text-primary">
+                        {startPage} – {endPage}
+                      </span>
                     </div>
                     <Slider
                       min={1}
                       max={maxPage}
                       step={1}
                       value={[Math.min(startPage, maxPage), Math.min(endPage, maxPage)]}
-                      onValueChange={([s, e]) => { setStartPage(s); setEndPage(e); }}
+                      onValueChange={([s, e]) => {
+                        setStartPage(s);
+                        setEndPage(e);
+                      }}
                     />
                     <div className="flex gap-3">
                       <div className="w-24 space-y-1">
                         <Label htmlFor="sp">From</Label>
-                        <Input id="sp" type="number" min={1} max={maxPage} value={Math.min(startPage, maxPage)} onChange={(e) => setStartPage(Math.max(1, Math.min(Number(e.target.value) || 1, endPage || maxPage)))} />
+                        <Input
+                          id="sp"
+                          type="number"
+                          min={1}
+                          max={maxPage}
+                          value={Math.min(startPage, maxPage)}
+                          onChange={(e) =>
+                            setStartPage(
+                              Math.max(
+                                1,
+                                Math.min(Number(e.target.value) || 1, endPage || maxPage),
+                              ),
+                            )
+                          }
+                        />
                       </div>
                       <div className="w-24 space-y-1">
                         <Label htmlFor="ep">To</Label>
-                        <Input id="ep" type="number" min={1} max={maxPage} value={Math.min(endPage, maxPage)} onChange={(e) => setEndPage(Math.max(startPage || 1, Math.min(Number(e.target.value) || 1, maxPage)))} />
+                        <Input
+                          id="ep"
+                          type="number"
+                          min={1}
+                          max={maxPage}
+                          value={Math.min(endPage, maxPage)}
+                          onChange={(e) =>
+                            setEndPage(
+                              Math.max(
+                                startPage || 1,
+                                Math.min(Number(e.target.value) || 1, maxPage),
+                              ),
+                            )
+                          }
+                        />
                       </div>
                     </div>
                   </div>
@@ -302,7 +438,13 @@ export default function BookDetailPage() {
                   <Label>Number of questions</Label>
                   <span className="text-sm font-medium text-primary">{count}</span>
                 </div>
-                <Slider min={5} max={100} step={5} value={[count]} onValueChange={([v]) => setCount(v)} />
+                <Slider
+                  min={5}
+                  max={100}
+                  step={5}
+                  value={[count]}
+                  onValueChange={([v]) => setCount(v)}
+                />
               </div>
 
               <div className="space-y-2">
@@ -313,10 +455,14 @@ export default function BookDetailPage() {
                     return (
                       <button
                         key={key}
-                        onClick={() => setTypes(on ? types.filter((t) => t !== key) : [...types, key])}
+                        onClick={() =>
+                          setTypes(on ? types.filter((t) => t !== key) : [...types, key])
+                        }
                         className={cn(
                           "rounded-lg border p-2.5 text-xs font-medium transition-colors",
-                          on ? "border-primary bg-primary/10 text-primary" : "border-input hover:border-primary/50"
+                          on
+                            ? "border-primary bg-primary/10 text-primary"
+                            : "border-input hover:border-primary/50",
                         )}
                       >
                         {label}
@@ -324,14 +470,18 @@ export default function BookDetailPage() {
                     );
                   })}
                 </div>
-                {types.length === 0 && <p className="text-xs text-destructive">Pick at least one type</p>}
+                {types.length === 0 && (
+                  <p className="text-xs text-destructive">Pick at least one type</p>
+                )}
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label>Difficulty</Label>
                   <Select value={difficulty} onValueChange={setDifficulty}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="easy">Easy</SelectItem>
                       <SelectItem value="medium">Medium</SelectItem>
@@ -341,7 +491,9 @@ export default function BookDetailPage() {
                 </div>
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <Label className="flex items-center gap-1"><Timer className="h-3.5 w-3.5" /> Timer</Label>
+                    <Label className="flex items-center gap-1">
+                      <Timer className="h-3.5 w-3.5" /> Timer
+                    </Label>
                     <Switch checked={timerOn} onCheckedChange={setTimerOn} />
                   </div>
                   {timerOn && (
@@ -360,11 +512,95 @@ export default function BookDetailPage() {
                 </div>
               </div>
 
-              <Button className="w-full" size="lg" disabled={createQuiz.isPending || types.length === 0} onClick={() => createQuiz.mutate()}>
+              <Button
+                className="w-full"
+                size="lg"
+                disabled={createQuiz.isPending || types.length === 0}
+                onClick={() => createQuiz.mutate()}
+              >
                 {createQuiz.isPending ? "Creating…" : "Generate quiz"}
               </Button>
             </CardContent>
           </Card>
+
+          {quizzes.length > 0 && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Your quizzes</CardTitle>
+                <CardDescription>
+                  Resume unfinished generation, retake a finished quiz, or clean up old ones.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="space-y-2">
+                  {quizzes.map((q) => {
+                    const status = q.status || "pending";
+                    const questionCount = Array.isArray(q.questions) ? q.questions.length : 0;
+                    return (
+                      <div
+                        key={q.id}
+                        className="flex w-full items-center gap-3 rounded-lg border bg-card p-3 text-left"
+                      >
+                        <div
+                          className={cn(
+                            "flex h-10 w-10 shrink-0 items-center justify-center rounded-full",
+                            status === "done"
+                              ? "bg-success/15 text-success"
+                              : status === "failed"
+                                ? "bg-destructive/15 text-destructive"
+                                : "bg-warning/15 text-warning",
+                          )}
+                        >
+                          <PlayCircle className="h-5 w-5" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium">
+                            {q.count} questions · {q.difficulty}
+                            {q.topics?.length
+                              ? ` · ${q.topics.length} topic${q.topics.length === 1 ? "" : "s"}`
+                              : ""}
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            pages {q.startPage}–{q.endPage} · {timeAgo(q.createdAt)}
+                          </p>
+                        </div>
+                        <Badge
+                          variant={
+                            status === "done"
+                              ? "success"
+                              : status === "failed"
+                                ? "destructive"
+                                : "secondary"
+                          }
+                        >
+                          {status === "done"
+                            ? `${questionCount} ready`
+                            : status === "failed"
+                              ? "Failed"
+                              : "Generating"}
+                        </Badge>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => navigate(`/quiz/${q.id}`)}
+                        >
+                          {status === "done" ? "Take" : status === "failed" ? "Retry" : "Resume"}
+                        </Button>
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          aria-label="Delete quiz"
+                          onClick={() => setPendingQuizDelete(q)}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </CardContent>
+            </Card>
+          )}
 
           {attempts.length > 0 && (
             <Card>
@@ -379,13 +615,23 @@ export default function BookDetailPage() {
                       onClick={() => navigate(`/results/${r.id}`)}
                       className="flex w-full items-center gap-3 rounded-lg border bg-card p-3 text-left transition-colors hover:border-primary/50"
                     >
-                      <div className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-bold",
-                        r.percentage >= 70 ? "bg-success/15 text-success" : r.percentage >= 40 ? "bg-warning/15 text-warning" : "bg-destructive/15 text-destructive")}>
+                      <div
+                        className={cn(
+                          "flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-bold",
+                          r.percentage >= 70
+                            ? "bg-success/15 text-success"
+                            : r.percentage >= 40
+                              ? "bg-warning/15 text-warning"
+                              : "bg-destructive/15 text-destructive",
+                        )}
+                      >
                         {pct(r.percentage)}
                       </div>
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-medium">{r.total} questions</p>
-                        <p className="text-xs text-muted-foreground">{pct(r.percentage)} · {r.score}/{r.total} · {timeAgo(r.createdAt)}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {pct(r.percentage)} · {r.score}/{r.total} · {timeAgo(r.createdAt)}
+                        </p>
                       </div>
                       <ChevronRight className="h-4 w-4 text-muted-foreground" />
                     </button>
@@ -399,14 +645,46 @@ export default function BookDetailPage() {
         <TabsContent value="chapters">
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">AI-mapped chapters</CardTitle>
-              <CardDescription>Click a chapter to build a quiz around it.</CardDescription>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <CardTitle className="text-base">AI-mapped chapters</CardTitle>
+                  <CardDescription>Click a chapter to build a quiz around it.</CardDescription>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="gap-1.5"
+                  disabled={analyzeMutation.isPending}
+                  onClick={() => analyzeMutation.mutate()}
+                >
+                  <RefreshCw
+                    className={cn("h-3.5 w-3.5", analyzeMutation.isPending && "animate-spin")}
+                  />
+                  {analyzeMutation.isPending
+                    ? "Analyzing…"
+                    : chapters.length
+                      ? "Re-run AI analysis"
+                      : "Run AI analysis"}
+                </Button>
+              </div>
             </CardHeader>
             <CardContent>
               {chapters.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  No chapters detected yet. Run the analyzer or generate a summary to map the book.
-                </p>
+                <div className="flex flex-col items-start gap-3 rounded-xl border border-dashed p-5">
+                  <p className="text-sm text-muted-foreground">
+                    No chapters detected yet. The AI reads the first pages to map the book's
+                    structure — chapter titles, page ranges and where the real content begins.
+                  </p>
+                  <Button
+                    size="sm"
+                    disabled={analyzeMutation.isPending}
+                    onClick={() => analyzeMutation.mutate()}
+                    className="gap-1.5"
+                  >
+                    <Sparkles className="h-4 w-4" />
+                    {analyzeMutation.isPending ? "Analyzing…" : "Map this book"}
+                  </Button>
+                </div>
               ) : (
                 <div className="space-y-2">
                   {chapters.map((c, i) => (
@@ -419,10 +697,14 @@ export default function BookDetailPage() {
                       whileTap={{ scale: 0.99 }}
                       className="flex w-full items-center gap-3 rounded-lg border bg-card p-3 text-left transition-colors hover:border-primary/50"
                     >
-                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">{i + 1}</div>
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+                        {i + 1}
+                      </div>
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-medium">{c.title}</p>
-                        <p className="text-xs text-muted-foreground">pages {c.startPage}–{c.endPage}</p>
+                        <p className="text-xs text-muted-foreground">
+                          pages {c.startPage}–{c.endPage}
+                        </p>
                       </div>
                       <ChevronRight className="h-4 w-4 text-muted-foreground" />
                     </motion.button>
@@ -437,10 +719,17 @@ export default function BookDetailPage() {
           <Card>
             <CardHeader>
               <CardTitle className="text-base">AI chapter summary</CardTitle>
-              <CardDescription>Generate an on-demand study summary with key points.</CardDescription>
+              <CardDescription>
+                Generate an on-demand study summary with key points.
+              </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              <Button variant="outline" onClick={genSummary} disabled={summaryLoading} className="gap-2">
+              <Button
+                variant="outline"
+                onClick={genSummary}
+                disabled={summaryLoading}
+                className="gap-2"
+              >
                 <Sparkles className="h-4 w-4" />
                 {summaryLoading ? "Working…" : summary ? "Regenerate" : "Generate summary"}
               </Button>
@@ -455,12 +744,16 @@ export default function BookDetailPage() {
                 <div className="space-y-3">
                   <div>
                     <h3 className="mb-1 text-sm font-semibold">Summary</h3>
-                    <p className="whitespace-pre-line text-sm leading-relaxed text-muted-foreground">{summary.summary}</p>
+                    <p className="whitespace-pre-line text-sm leading-relaxed text-muted-foreground">
+                      {summary.summary}
+                    </p>
                   </div>
                   <div>
                     <h3 className="mb-1 text-sm font-semibold">Key points</h3>
                     <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-                      {summary.keyPoints.map((k, i) => <li key={i}>{k}</li>)}
+                      {summary.keyPoints.map((k, i) => (
+                        <li key={i}>{k}</li>
+                      ))}
                     </ul>
                   </div>
                 </div>
@@ -469,6 +762,95 @@ export default function BookDetailPage() {
           </Card>
         </TabsContent>
       </Tabs>
+
+      {/* Edit book details */}
+      <Dialog open={editOpen} onOpenChange={setEditOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit book details</DialogTitle>
+            <DialogDescription>
+              Fix the title, add the course, or tell the AI where the real content starts.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="edit-title">Title</Label>
+              <Input
+                id="edit-title"
+                value={editForm.title}
+                onChange={(e) => setEditForm((f) => ({ ...f, title: e.target.value }))}
+              />
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-author">Author</Label>
+                <Input
+                  id="edit-author"
+                  value={editForm.author}
+                  onChange={(e) => setEditForm((f) => ({ ...f, author: e.target.value }))}
+                  placeholder="e.g. Jane Doe"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-subject">Subject / course</Label>
+                <Input
+                  id="edit-subject"
+                  value={editForm.subject}
+                  onChange={(e) => setEditForm((f) => ({ ...f, subject: e.target.value }))}
+                  placeholder="e.g. Biology 101"
+                />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="edit-start">Content starts at page</Label>
+              <Input
+                id="edit-start"
+                type="number"
+                min={1}
+                max={maxPage}
+                value={editForm.contentStartPage}
+                onChange={(e) =>
+                  setEditForm((f) => ({
+                    ...f,
+                    contentStartPage: Math.max(1, Math.min(Number(e.target.value) || 1, maxPage)),
+                  }))
+                }
+              />
+              <p className="text-xs text-muted-foreground">
+                Cover, TOC and preface pages before this are skipped when generating quizzes.
+              </p>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setEditOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={saveBook.isPending || !editForm.title.trim()}
+              onClick={() =>
+                saveBook.mutate({
+                  title: editForm.title.trim(),
+                  author: editForm.author.trim() || null,
+                  subject: editForm.subject.trim() || null,
+                  contentStartPage: editForm.contentStartPage,
+                })
+              }
+            >
+              {saveBook.isPending ? "Saving…" : "Save changes"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <ConfirmDialog
+        open={!!pendingQuizDelete}
+        onOpenChange={(o) => !o && setPendingQuizDelete(null)}
+        title="Delete this quiz?"
+        description="The generated questions will be removed. Past attempts and scores are kept."
+        confirmLabel="Delete quiz"
+        pending={deleteQuiz.isPending}
+        onConfirm={() => deleteQuiz.mutate(pendingQuizDelete.id)}
+      />
     </div>
   );
 }

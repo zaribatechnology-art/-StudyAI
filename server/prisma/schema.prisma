@@ -58,6 +58,7 @@ model Quiz {
   types      String // comma separated: "multiple_choice,true_false,..."
   difficulty String
   subject    String? // subject/course context used by the generator
+  topics     String? // JSON: ["Chapter 1", ...] — chapters the quiz focuses on
   timerMin   Int?
   status     String   @default("pending") // pending | done | failed
   questions  String? // JSON: [{ id, type, difficulty, stem, options, answer, explanation, page }]

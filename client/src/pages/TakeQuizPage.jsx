@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
 import {
@@ -25,12 +25,13 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 const TYPE_LABELS = {
   multiple_choice: "Multiple choice",
@@ -43,6 +44,7 @@ export default function TakeQuizPage() {
   const { quizId } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
+  const qc = useQueryClient();
 
   // retry-wrong mode passes only the missed questions
   const retryQuestions = location.state?.questions ?? null;
@@ -57,7 +59,7 @@ export default function TakeQuizPage() {
   const quiz = data?.quiz;
   const questions = useMemo(
     () => retryQuestions || (Array.isArray(quiz?.questions) ? quiz.questions : []),
-    [retryQuestions, quiz]
+    [retryQuestions, quiz],
   );
 
   const [index, setIndex] = useState(0);
@@ -66,31 +68,63 @@ export default function TakeQuizPage() {
   const [momentary, setMomentary] = useState(null); // {selected, correct}
   const [mode, setMode] = useState("end"); // 'end' | 'instant'
   const [finished, setFinished] = useState(false);
+  const [showOverview, setShowOverview] = useState(false);
 
   const startedAt = useRef(Date.now());
   const [secondsLeft, setSecondsLeft] = useState(null);
 
-  // keep the latest answers/flagged visible to timer & finish closures
   const answersRef = useRef(answers);
-  const flaggedRef = useRef(flagged);
-  useEffect(() => { answersRef.current = answers; }, [answers]);
-  useEffect(() => { flaggedRef.current = flagged; }, [flagged]);
+  const submitting = useRef(false);
+  useEffect(() => {
+    answersRef.current = answers;
+  }, [answers]);
 
   const timerSecs = quiz?.timerMin ? quiz.timerMin * 60 : null;
 
+  // Keyboard support: A–D / 1–4 to answer, ← → to move, Enter to continue.
+  // Registered on every render so it always sees fresh state.
+  useEffect(() => {
+    const onKey = (e) => {
+      const tag = e.target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!questions.length || finished || showOverview) return;
+      const current = questions[index];
+      if (!current) return;
+
+      if (e.key === "ArrowRight" && index < questions.length - 1) {
+        setIndex((i) => i + 1);
+        setMomentary(null);
+      } else if (e.key === "ArrowLeft" && index > 0) {
+        setIndex((i) => i - 1);
+        setMomentary(null);
+      } else if (current.type === "multiple_choice" || current.type === "true_false") {
+        const key = e.key.toUpperCase();
+        const byLetter = "ABCD".indexOf(key);
+        const byNumber = ["1", "2", "3", "4"].indexOf(e.key);
+        const oi = byLetter >= 0 ? byLetter : byNumber;
+        if (oi >= 0 && current.options?.[oi] != null && !momentary) {
+          setAnswers((a) => ({ ...a, [index]: oi }));
+          if (mode === "instant") setMomentary({ selected: oi });
+        }
+      } else if (e.key === "Enter" && index === questions.length - 1) {
+        requestFinish();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
   useEffect(() => {
     if (!timerSecs) return;
+    const deadline = Date.now() + timerSecs * 1000;
     setSecondsLeft(timerSecs);
     const t = setInterval(() => {
-      setSecondsLeft((s) => {
-        if (s === null) return s;
-        if (s <= 1) {
-          clearInterval(t);
-          finish();
-          return 0;
-        }
-        return s - 1;
-      });
+      const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      setSecondsLeft(remaining);
+      if (!remaining) {
+        clearInterval(t);
+        finish();
+      }
     }, 1000);
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -99,10 +133,14 @@ export default function TakeQuizPage() {
   const saveResult = useMutation({
     mutationFn: (payload) => api("/api/results", { method: "POST", body: payload }),
     onSuccess: (res) => {
+      for (const key of ["stats", "results", "book-results", "books"]) {
+        qc.invalidateQueries({ queryKey: [key] });
+      }
       navigate(`/results/${res.result.id}`, { replace: true });
     },
     onError: (err) => {
       toast.error(err.message);
+      submitting.current = false;
       setFinished(false);
     },
   });
@@ -120,37 +158,43 @@ export default function TakeQuizPage() {
     return <p className="text-center text-muted-foreground">No questions yet in this quiz.</p>;
   }
 
-  function finish() {
+  function requestFinish() {
     if (finished) return;
-    setFinished(true);
-    const currentAnswers = answersRef.current;
-    const score = questions.reduce((acc, q, i) => {
-      if (checkAnswer(q, currentAnswers[i])) return acc + 1;
-      return acc;
-    }, 0);
-    const wrongIds = questions
+    const unanswered = questions
       .map((_, i) => i)
-      .filter((i) => !checkAnswer(questions[i], currentAnswers[i]));
+      .filter((i) => answers[i] === undefined || answers[i] === "");
+    if (unanswered.length) {
+      setShowOverview(true);
+      return;
+    }
+    finish();
+  }
+
+  function finish() {
+    if (submitting.current) return;
+    submitting.current = true;
+    setFinished(true);
 
     saveResult.mutate({
-      quizId: retryQuestions ? quizRefId : undefined,
-      bookId: quiz?.bookId,
-      score,
-      total: questions.length,
-      answers: currentAnswers,
-      wrongIds,
+      // Always link the attempt to its quiz so review, retry, PDF export and
+      // weak-topic analytics work. quizRefId is the route param (normal mode)
+      // or the quiz id passed along with the retry questions.
+      quizId: quizRefId || undefined,
+      bookId: quiz?.bookId ?? location.state?.bookId ?? undefined,
+      indices: location.state?.indices,
+      answers: answersRef.current,
       timeTaken: Math.round((Date.now() - startedAt.current) / 1000),
     });
   }
 
   const q = questions[index];
   const selected = answers[index];
-  const isCorrect = checkAnswer(q, selected);
 
   // In "results at end" mode, no answer reveal happens on screen.
 
   return (
     <div className="mx-auto max-w-2xl space-y-5">
+      <h1 className="sr-only">Quiz</h1>
       {/* Top bar */}
       <div className="flex items-center justify-between gap-3">
         <Button variant="ghost" size="icon" onClick={() => navigate(-1)} aria-label="Back">
@@ -158,9 +202,17 @@ export default function TakeQuizPage() {
         </Button>
         <div className="flex flex-1 items-center gap-3">
           <Progress value={(index / questions.length) * 100} className="h-2" />
-          <span className="shrink-0 text-xs font-medium text-muted-foreground">
-            {index + 1}/{questions.length}
-          </span>
+          <button
+            onClick={() => setShowOverview(true)}
+            className="shrink-0 rounded text-xs font-medium text-muted-foreground underline-offset-2 transition-colors hover:text-foreground hover:underline"
+            aria-label="Review answered questions"
+          >
+            {
+              Object.keys(answers).filter((k) => answers[k] !== undefined && answers[k] !== "")
+                .length
+            }
+            /{questions.length} answered
+          </button>
         </div>
         <div className="flex items-center gap-2">
           {timerSecs && (
@@ -182,8 +234,14 @@ export default function TakeQuizPage() {
 
       {/* Feedback mode select */}
       <div className="flex items-center justify-between rounded-xl border bg-card px-4 py-2.5">
-        <Label className="text-xs text-muted-foreground" htmlFor="fb">Instant feedback</Label>
-        <Switch id="fb" checked={mode === "instant"} onCheckedChange={(v) => setMode(v ? "instant" : "end")} />
+        <Label className="text-xs text-muted-foreground" htmlFor="fb">
+          Instant feedback
+        </Label>
+        <Switch
+          id="fb"
+          checked={mode === "instant"}
+          onCheckedChange={(v) => setMode(v ? "instant" : "end")}
+        />
       </div>
 
       <AnimatePresence mode="wait">
@@ -209,7 +267,8 @@ export default function TakeQuizPage() {
                 <div className="space-y-2">
                   {q.options?.map((opt, oi) => {
                     const isSel = selected === oi;
-                    const showCorrect = momentary && momentary.selected === oi && isCorrectFor(q, oi);
+                    const showCorrect =
+                      momentary && momentary.selected === oi && isCorrectFor(q, oi);
                     const showWrong = momentary && isSel && !isCorrectFor(q, oi);
                     return (
                       <button
@@ -229,14 +288,16 @@ export default function TakeQuizPage() {
                                 : "border-input opacity-60"
                             : isSel
                               ? "border-primary bg-primary/10 font-medium"
-                              : "border-input hover:border-primary/50"
+                              : "border-input hover:border-primary/50",
                         )}
                       >
                         <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold">
                           {String.fromCharCode(65 + oi)}
                         </span>
                         <span className="flex-1">{opt}</span>
-                        {momentary && showCorrect && <CheckCircle2 className="h-4 w-4 text-success" />}
+                        {momentary && showCorrect && (
+                          <CheckCircle2 className="h-4 w-4 text-success" />
+                        )}
                         {momentary && showWrong && <XCircle className="h-4 w-4 text-destructive" />}
                       </button>
                     );
@@ -244,7 +305,9 @@ export default function TakeQuizPage() {
                   {momentary && (
                     <div className="rounded-lg bg-muted/60 p-3 text-sm">
                       <p className="font-medium text-success">Correct answer: {q.answer}</p>
-                      {q.explanation && <p className="mt-1 text-xs text-muted-foreground">{q.explanation}</p>}
+                      {q.explanation && (
+                        <p className="mt-1 text-xs text-muted-foreground">{q.explanation}</p>
+                      )}
                     </div>
                   )}
                 </div>
@@ -266,7 +329,9 @@ export default function TakeQuizPage() {
                       <p>
                         <span className="font-medium text-success">Correct answer:</span> {q.answer}
                       </p>
-                      {q.explanation && <p className="mt-1 text-xs text-muted-foreground">{q.explanation}</p>}
+                      {q.explanation && (
+                        <p className="mt-1 text-xs text-muted-foreground">{q.explanation}</p>
+                      )}
                     </div>
                   )}
                 </>
@@ -289,7 +354,9 @@ export default function TakeQuizPage() {
                       <p>
                         <span className="font-medium text-success">Model answer:</span> {q.answer}
                       </p>
-                      {q.explanation && <p className="mt-1 text-xs text-muted-foreground">{q.explanation}</p>}
+                      {q.explanation && (
+                        <p className="mt-1 text-xs text-muted-foreground">{q.explanation}</p>
+                      )}
                     </div>
                   )}
                 </>
@@ -303,38 +370,94 @@ export default function TakeQuizPage() {
         <Button
           variant="outline"
           disabled={index === 0}
-          onClick={() => { setIndex((i) => i - 1); setMomentary(null); }}
+          onClick={() => {
+            setIndex((i) => i - 1);
+            setMomentary(null);
+          }}
         >
           <ArrowLeft className="h-4 w-4" /> Previous
         </Button>
         {index === questions.length - 1 ? (
-          <Button
-            className="gap-2"
-            onClick={finish}
-            disabled={finished}
-          >
+          <Button className="gap-2" onClick={requestFinish} disabled={finished}>
             <Check className="h-4 w-4" /> {finished ? "Finishing…" : "Finish quiz"}
           </Button>
         ) : (
           <Button
-            onClick={() => { setIndex((i) => i + 1); setMomentary(null); }}
+            onClick={() => {
+              setIndex((i) => i + 1);
+              setMomentary(null);
+            }}
           >
             Next <ArrowRight className="h-4 w-4" />
           </Button>
         )}
       </div>
+
+      <Dialog open={showOverview} onOpenChange={setShowOverview}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Review before submitting</DialogTitle>
+            <DialogDescription>
+              {questions.filter((_, i) => answers[i] === undefined || answers[i] === "").length} of{" "}
+              {questions.length} questions are still unanswered. Jump to any question below.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid grid-cols-8 gap-2 sm:grid-cols-10">
+            {questions.map((_, i) => {
+              const answered = answers[i] !== undefined && answers[i] !== "";
+              return (
+                <button
+                  key={i}
+                  onClick={() => {
+                    setIndex(i);
+                    setMomentary(null);
+                    setShowOverview(false);
+                  }}
+                  className={cn(
+                    "flex h-9 items-center justify-center rounded-md border text-xs font-semibold transition-colors",
+                    answered
+                      ? "border-success/50 bg-success/10 text-success"
+                      : "border-destructive/50 bg-destructive/10 text-destructive",
+                    flagged[i] && "ring-2 ring-warning",
+                    i === index && "ring-2 ring-primary",
+                  )}
+                  aria-label={`Question ${i + 1}${answered ? ", answered" : ", unanswered"}${flagged[i] ? ", flagged" : ""}`}
+                >
+                  {i + 1}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
+            <span className="flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-sm bg-success/60" /> Answered
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-sm bg-destructive/60" /> Unanswered
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-sm ring-2 ring-warning" /> Flagged
+            </span>
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setShowOverview(false)}>
+              Keep answering
+            </Button>
+            <Button
+              onClick={() => {
+                setShowOverview(false);
+                finish();
+              }}
+              disabled={finished}
+              className="gap-2"
+            >
+              <Check className="h-4 w-4" /> Submit anyway
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
-}
-
-function checkAnswer(q, ans) {
-  if (typeof ans === "number" && q.options?.[ans] != null) {
-    return String(q.options[ans]).trim().toLowerCase() === String(q.answer).trim().toLowerCase();
-  }
-  if (typeof ans === "string") {
-    return String(ans).trim().toLowerCase() === String(q.answer).trim().toLowerCase();
-  }
-  return false;
 }
 
 function isCorrectFor(q, oi) {

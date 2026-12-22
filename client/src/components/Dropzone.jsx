@@ -3,7 +3,11 @@ import { motion } from "framer-motion";
 import { UploadCloud } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-export default function Dropzone({ onFiles, accept = "application/pdf,image/jpeg,image/png,image/webp", multiple = true }) {
+export default function Dropzone({
+  onFiles,
+  accept = "application/pdf,image/jpeg,image/png,image/webp",
+  multiple = true,
+}) {
   const [dragOver, setDragOver] = useState(false);
   const [inputKey, setInputKey] = useState(0);
 
@@ -16,22 +20,33 @@ export default function Dropzone({ onFiles, accept = "application/pdf,image/jpeg
   return (
     <motion.label
       whileTap={{ scale: 0.99 }}
-      onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragOver(true);
+      }}
       onDragLeave={() => setDragOver(false)}
-      onDrop={(e) => { e.preventDefault(); setDragOver(false); handle(e.dataTransfer.files); }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragOver(false);
+        handle(e.dataTransfer.files);
+      }}
       className={cn(
         "flex w-full cursor-pointer flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed p-10 text-center transition-colors",
+        "focus-within:border-primary focus-within:bg-primary/5 focus-within:ring-2 focus-within:ring-ring",
         dragOver
           ? "border-primary bg-primary/5"
-          : "border-border bg-card hover:border-primary/60 hover:bg-accent/40"
+          : "border-border bg-card hover:border-primary/60 hover:bg-accent/40",
       )}
     >
+      {/* sr-only (not display:none) keeps the picker reachable by keyboard —
+          tab to it and press Enter/Space to browse files. */}
       <input
         key={inputKey}
         type="file"
-        className="hidden"
+        className="sr-only"
         accept={accept}
         multiple={multiple}
+        aria-label="Choose files to upload"
         onChange={(e) => handle(e.target.files)}
       />
       <motion.div
@@ -45,11 +60,13 @@ export default function Dropzone({ onFiles, accept = "application/pdf,image/jpeg
           {dragOver ? "Drop it!" : "Drag & drop your files here"}
         </p>
         <p className="mx-auto flex max-w-xs items-center justify-center gap-1 text-xs text-muted-foreground">
-          or <span className="font-medium text-primary">browse files</span> — PDF or up to 20 JPG/PNG photos
+          or <span className="font-medium text-primary">browse files</span> — PDF or up to 20
+          JPG/PNG photos
         </p>
       </div>
       <p className="text-[11px] text-muted-foreground/70">
-        PDF text is extracted in your browser. Images are OCR'd locally in a Web Worker — nothing big ever uploads.
+        PDF text is extracted in your browser. Images are OCR'd locally in a Web Worker — nothing
+        big ever uploads.
       </p>
     </motion.label>
   );

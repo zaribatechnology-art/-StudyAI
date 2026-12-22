@@ -2,9 +2,16 @@ import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { requireAuth } from "../middleware/auth.js";
-import { aiIsConfigured, streamQuiz, questionKey, isTransientError, friendlyAiError } from "../lib/gemini.js";
+import {
+  aiIsConfigured,
+  streamQuiz,
+  questionKey,
+  isRetryableError,
+  friendlyAiError,
+} from "../lib/groq.js";
 import { sse } from "../util/sse.js";
 import { toJson, fromJson } from "../util/json.js";
+import { ensureAiBudget } from "../util/usage.js";
 
 const router = Router();
 
@@ -25,8 +32,7 @@ const createQuizSchema = z.object({
 /** Pick the content pages the quiz should study, skipping cover/author/TOC junk. */
 function contentWindow(book, data) {
   const parsedPages = (fromJson(book.pages, []) || []).filter((p) => p.n >= 1);
-  const maxPage =
-    Math.max.apply(null, parsedPages.map((p) => p.n).concat(book.totalPages || 1));
+  const maxPage = Math.max.apply(null, parsedPages.map((p) => p.n).concat(book.totalPages || 1));
   const contentStart = Math.min(Math.max(book.contentStartPage || 1, 1), maxPage);
 
   let startPage = data.startPage;
@@ -51,8 +57,14 @@ function contentWindow(book, data) {
   // Normalize detected chapters against the real page set so AI page guesses that
   // fall outside the book (e.g. "starts on page 30" on a 12-page upload) never break things.
   const chapters = (fromJson(book.chapters, []) || [])
-    .filter((c) => c && typeof c.title === "string" && c.title &&
-      Number.isFinite(Number(c.startPage)) && Number.isFinite(Number(c.endPage)))
+    .filter(
+      (c) =>
+        c &&
+        typeof c.title === "string" &&
+        c.title &&
+        Number.isFinite(Number(c.startPage)) &&
+        Number.isFinite(Number(c.endPage)),
+    )
     .map((c) => ({
       title: String(c.title).trim().slice(0, 200),
       startPage: Math.max(Number(c.startPage), 1),
@@ -65,13 +77,17 @@ function contentWindow(book, data) {
     const wanted = new Set(data.topics.map((t) => String(t).trim().toLowerCase()));
     const included = chapters.filter((c) => wanted.has(String(c.title).trim().toLowerCase()));
     if (included.length) {
-      const filtered = pages.filter((p) => included.some((c) => p.n >= c.startPage && p.n <= c.endPage));
+      const filtered = pages.filter((p) =>
+        included.some((c) => p.n >= c.startPage && p.n <= c.endPage),
+      );
       if (filtered.length) pages = filtered; // only restrict when the topic actually maps to real pages
     }
   }
 
   const topicHints = chapters
-    .filter((c) => !Array.isArray(data.topics) || !data.topics.length || data.topics.includes(c.title))
+    .filter(
+      (c) => !Array.isArray(data.topics) || !data.topics.length || data.topics.includes(c.title),
+    )
     .map((c) => `${c.title} (pages ${c.startPage}-${c.endPage})`);
 
   return { pages, startPage, endPage, maxPage, contentStart, chapters, topicHints };
@@ -79,7 +95,9 @@ function contentWindow(book, data) {
 
 router.post("/books/:bookId/quizzes", requireAuth, async (req, res, next) => {
   try {
-    const book = await prisma.book.findFirst({ where: { id: req.params.bookId, userId: req.userId } });
+    const book = await prisma.book.findFirst({
+      where: { id: req.params.bookId, userId: req.userId },
+    });
     if (!book) return res.status(404).json({ error: "Book not found" });
 
     const data = createQuizSchema.parse(req.body);
@@ -90,7 +108,14 @@ router.post("/books/:bookId/quizzes", requireAuth, async (req, res, next) => {
       });
     }
     if (!aiIsConfigured()) {
-      return res.status(503).json({ error: "The AI isn't available right now. Please try again in a little while." });
+      return res
+        .status(503)
+        .json({ error: "The AI isn't available right now. Please try again in a little while." });
+    }
+    try {
+      ensureAiBudget(req.userId);
+    } catch (err) {
+      return res.status(429).json({ error: err.message });
     }
 
     const subject = (data.subject || book.subject || "").trim().slice(0, 200) || null;
@@ -103,13 +128,15 @@ router.post("/books/:bookId/quizzes", requireAuth, async (req, res, next) => {
         types: data.types.join(","),
         difficulty: data.difficulty,
         subject,
+        topics: toJson(data.topics && data.topics.length ? data.topics : [], "[]"),
         timerMin: data.timerMin ?? null,
-        title: `${book.title} — ${subject ? subject + " · " : ""}${data.count} questions`, // eslint-disable-line
+        title: `${book.title} — ${subject ? subject + " · " : ""}${data.count} questions`,
       },
     });
-    res.status(201).json({ quiz });
+    res.status(201).json({ quiz: sanitizeQuiz(quiz) });
   } catch (err) {
-    if (err.name === "ZodError") return res.status(400).json({ error: err.issues?.[0]?.message || "Invalid input" });
+    if (err.name === "ZodError")
+      return res.status(400).json({ error: err.issues?.[0]?.message || "Invalid input" });
     next(err);
   }
 });
@@ -153,10 +180,9 @@ function sanitizeQuiz(quiz) {
     ...rest,
     book,
     questions: fromJson(quiz.questions, null),
+    topics: quiz.topics !== undefined ? fromJson(quiz.topics, []) || [] : undefined,
   };
 }
-
-const runningStreams = new Map(); // quizId -> Set of functions to call when done
 
 function splitPagesByChapters(selected, chapters) {
   if (!chapters.length) return null;
@@ -174,7 +200,9 @@ function splitPagesByChapters(selected, chapters) {
 
 router.get("/books/:bookId/quizzes", requireAuth, async (req, res, next) => {
   try {
-    const book = await prisma.book.findFirst({ where: { id: req.params.bookId, userId: req.userId } });
+    const book = await prisma.book.findFirst({
+      where: { id: req.params.bookId, userId: req.userId },
+    });
     if (!book) return res.status(404).json({ error: "Book not found" });
     const quizzes = await prisma.quiz.findMany({
       where: { bookId: book.id },
@@ -209,6 +237,35 @@ router.delete("/quizzes/:id", requireAuth, async (req, res, next) => {
 });
 
 /**
+ * Resets a hard-failed quiz to "pending" so the events stream regenerates it.
+ * (Transient failures already stay "pending" and just reconnect.)
+ */
+router.post("/quizzes/:id/retry", requireAuth, async (req, res, next) => {
+  try {
+    const quiz = await getOwnQuiz(req, res);
+    if (!quiz) return;
+    if (quiz.status === "done") return res.json({ quiz: sanitizeQuiz(quiz) });
+    if (!aiIsConfigured()) {
+      return res
+        .status(503)
+        .json({ error: "The AI isn't available right now. Please try again in a little while." });
+    }
+    try {
+      ensureAiBudget(req.userId);
+    } catch (err) {
+      return res.status(429).json({ error: err.message });
+    }
+    const updated = await prisma.quiz.update({
+      where: { id: quiz.id },
+      data: { status: "pending", error: null },
+    });
+    res.json({ quiz: sanitizeQuiz({ ...quiz, ...updated }) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
  * SSE endpoint: generates questions live (streaming) and re-emits them to the
  * connected client as EventSource "question" events, with a final "done" event.
  */
@@ -227,28 +284,31 @@ router.get("/quizzes/:id/events", requireAuth, async (req, res, next) => {
       return stream.end();
     }
     if (quiz.status === "failed") {
-      stream.send("error", { message: friendlyAiError(new Error(quiz.error || "Generation failed")), retryable: isTransientError(new Error(quiz.error || "")) });
+      const err = new Error(quiz.error || "Generation failed");
+      stream.send("error", { message: friendlyAiError(err), retryable: isRetryableError(err) });
       return stream.end();
     }
 
-    await generateInto(quiz, stream);
+    await generateInto(quiz, stream, owned.book.userId);
   } catch (err) {
     next(err);
   }
 });
 
-async function generateInto(quiz, stream) {
+async function generateInto(quiz, stream, userId = null) {
   try {
     const book = quiz.book;
     const win = contentWindow(book, {
       startPage: quiz.startPage,
       endPage: quiz.endPage,
-      topics: [],
+      topics: fromJson(quiz.topics, []) || [],
     });
     const selected = win.pages;
 
     if (!selected.length) {
-      stream.send("error", { message: "No readable text found. Re-upload the book or widen the page range." });
+      stream.send("error", {
+        message: "No readable text found. Re-upload the book or widen the page range.",
+      });
       stream.end();
       return;
     }
@@ -258,28 +318,37 @@ async function generateInto(quiz, stream) {
     const subject = quiz.subject || book.subject;
     const target = Math.min(quiz.count, 100);
 
-    stream.send("status", { phase: "preparing", total: target, done: 0, startPage: win.startPage, endPage: win.endPage });
+    stream.send("status", {
+      phase: "preparing",
+      total: target,
+      done: 0,
+      startPage: win.startPage,
+      endPage: win.endPage,
+    });
 
     // Group by detected chapters first (one chunk per topic), then fall back to
     // character budgeting so each chunk feeds the "professor" a coherent section.
-    let chunkGroups = win.chapters.length
-      ? splitPagesByChapters(selected, win.chapters)
-      : null;
+    let chunkGroups = win.chapters.length ? splitPagesByChapters(selected, win.chapters) : null;
     if (!chunkGroups) {
-      chunkGroups = splitPagesByCharacters(selected, Math.min(4, Math.max(1, Math.ceil(target / 15))));
+      chunkGroups = splitPagesByCharacters(
+        selected,
+        Math.min(4, Math.max(1, Math.ceil(target / 15))),
+      );
     }
     // A single topic can be huge — sub-split each chapter group by characters when needed.
     const chunks = [];
     for (const group of chunkGroups) {
-      const pieces = splitPagesByCharacters(group, Math.min(3, Math.max(1, Math.ceil(target / 20) || 1)));
-      if (pieces.length === 1 && pieces[0].length === group.length) chunks.push(...pieces);
-      else chunks.push(...pieces);
+      const pieces = splitPagesByCharacters(
+        group,
+        Math.min(3, Math.max(1, Math.ceil(target / 20) || 1)),
+      );
+      chunks.push(...pieces);
     }
 
     const fullText = selected
       .map((p) => `=== PAGE ${p.n} ===\n${p.text || ""}`)
       .join("\n\n")
-      .slice(0, 900000);
+      .slice(0, 260000);
 
     const emitted = [];
     const seen = new Map();
@@ -290,7 +359,7 @@ async function generateInto(quiz, stream) {
       lastPersist = emitted.length;
       await prisma.quiz.update({
         where: { id: quiz.id },
-        data: { questions: toJson(emitted.slice(0, emitted.length), "[]") },
+        data: { questions: toJson(emitted, "[]") },
       });
     };
 
@@ -319,6 +388,7 @@ async function generateInto(quiz, stream) {
         subject,
         topicHints,
         blacklist,
+        userId,
       })) {
         if (emitted.length >= target) break;
         absorb(raw);
@@ -338,6 +408,7 @@ async function generateInto(quiz, stream) {
         subject,
         topicHints,
         blacklist: blacklistNow,
+        userId,
       })) {
         if (emitted.length >= target) break;
         absorb(raw);
@@ -348,9 +419,15 @@ async function generateInto(quiz, stream) {
     if (!emitted.length) {
       await prisma.quiz.update({
         where: { id: quiz.id },
-        data: { status: "failed", error: "The AI could not generate any valid questions from this material." },
+        data: {
+          status: "failed",
+          error: "The AI could not generate any valid questions from this material.",
+        },
       });
-      stream.send("error", { message: "The AI could not generate any valid questions. Try a different subject or page range." });
+      stream.send("error", {
+        message:
+          "The AI could not generate any valid questions. Try a different subject or page range.",
+      });
       return stream.end();
     }
 
@@ -363,7 +440,9 @@ async function generateInto(quiz, stream) {
     stream.end();
   } catch (err) {
     console.error("Quiz generation error:", err);
-    const transient = isTransientError(err) && !/quota|rate.?limit|429/.test(String(err.message || ""));
+    // Only a genuine outage leaves the quiz retryable — a spent daily
+    // allowance or a hard failure must surface immediately, not loop.
+    const transient = isRetryableError(err);
     try {
       await prisma.quiz.update({
         where: { id: quiz.id },

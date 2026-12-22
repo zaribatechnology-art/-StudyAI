@@ -62,7 +62,7 @@ export default {
           from: { height: "var(--radix-accordion-content-height)" },
           to: { height: "0" },
         },
-        "shimmer": {
+        shimmer: {
           "100%": { transform: "translateX(100%)" },
         },
       },

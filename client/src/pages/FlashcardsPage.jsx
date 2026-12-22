@@ -8,7 +8,7 @@ import { api } from "@/lib/api";
 import { shuffle, cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Select,
@@ -30,7 +30,10 @@ export default function FlashcardsPage() {
   const quizzes = (quizData?.quizzes || []).filter((q) => q.status === "done");
   const [selectedId, setSelectedId] = useState(null);
   const doneQuiz = quizzes.find((q) => q.id === (selectedId || quizzes[0]?.id));
-  const questions = useMemo(() => (Array.isArray(doneQuiz?.questions) ? doneQuiz.questions : []), [doneQuiz]);
+  const questions = useMemo(
+    () => (Array.isArray(doneQuiz?.questions) ? doneQuiz.questions : []),
+    [doneQuiz],
+  );
 
   const [order, setOrder] = useState(null);
   const [index, setIndex] = useState(0);
@@ -74,7 +77,9 @@ export default function FlashcardsPage() {
     return (
       <div className="mx-auto max-w-md py-16 text-center">
         <p className="text-muted-foreground">No finished quizzes in this book yet.</p>
-        <Button className="mt-4" onClick={() => navigate(`/books/${id}`)}>Back to book</Button>
+        <Button className="mt-4" onClick={() => navigate(`/books/${id}`)}>
+          Back to book
+        </Button>
       </div>
     );
   }
@@ -83,8 +88,14 @@ export default function FlashcardsPage() {
 
   return (
     <div className="mx-auto max-w-md space-y-5">
+      <h1 className="sr-only">Flashcards</h1>
       <div className="flex items-center justify-between">
-        <Button variant="ghost" size="icon" onClick={() => navigate(`/books/${id}`)} aria-label="Back">
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={() => navigate(`/books/${id}`)}
+          aria-label="Back"
+        >
           <ArrowLeft className="h-4 w-4" />
         </Button>
         <div className="flex items-center gap-2">
@@ -150,7 +161,9 @@ export default function FlashcardsPage() {
                 {q.type === "multiple_choice" && q.options && (
                   <div className="mt-2 space-y-1 text-left text-sm text-muted-foreground">
                     {q.options.map((o, i) => (
-                      <p key={i}>{String.fromCharCode(65 + i)}. {o}</p>
+                      <p key={i}>
+                        {String.fromCharCode(65 + i)}. {o}
+                      </p>
                     ))}
                   </div>
                 )}
@@ -160,7 +173,11 @@ export default function FlashcardsPage() {
               {/* Back */}
               <Card
                 className="absolute inset-0 flex flex-col items-center justify-center gap-4 p-8 text-center"
-                style={{ backfaceVisibility: "hidden", transform: "rotateY(180deg)", background: "hsl(var(--accent))" }}
+                style={{
+                  backfaceVisibility: "hidden",
+                  transform: "rotateY(180deg)",
+                  background: "hsl(var(--accent))",
+                }}
               >
                 <p className="text-sm font-medium">Answer</p>
                 <p className="text-lg font-bold text-success">{q.answer}</p>
@@ -178,7 +195,13 @@ export default function FlashcardsPage() {
         </Button>
         <div className="flex gap-1">
           {deck.slice(0, Math.min(deck.length, 12)).map((_, i) => (
-            <span key={i} className={cn("h-1.5 rounded-full transition-all", i === index ? "w-4 bg-primary" : "w-1.5 bg-muted-foreground/30")} />
+            <span
+              key={i}
+              className={cn(
+                "h-1.5 rounded-full transition-all",
+                i === index ? "w-4 bg-primary" : "w-1.5 bg-muted-foreground/30",
+              )}
+            />
           ))}
         </div>
         <Button variant="outline" onClick={() => go(1)}>

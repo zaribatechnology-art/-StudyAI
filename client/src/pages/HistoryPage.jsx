@@ -27,7 +27,9 @@ export default function HistoryPage() {
 
       {isLoading ? (
         <div className="space-y-3">
-          {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-16 rounded-xl" />)}
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-16 rounded-xl" />
+          ))}
         </div>
       ) : results.length === 0 ? (
         <Card>
@@ -36,7 +38,9 @@ export default function HistoryPage() {
               <History className="h-7 w-7" />
             </div>
             <p className="font-medium">No quizzes taken yet</p>
-            <p className="text-sm text-muted-foreground">Take your first quiz from a book to see it here.</p>
+            <p className="text-sm text-muted-foreground">
+              Take your first quiz from a book to see it here.
+            </p>
           </CardContent>
         </Card>
       ) : (
@@ -54,7 +58,11 @@ export default function HistoryPage() {
               <div
                 className={cn(
                   "flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-sm font-bold",
-                  r.percentage >= 70 ? "bg-success/15 text-success" : r.percentage >= 40 ? "bg-warning/15 text-warning" : "bg-destructive/15 text-destructive"
+                  r.percentage >= 70
+                    ? "bg-success/15 text-success"
+                    : r.percentage >= 40
+                      ? "bg-warning/15 text-warning"
+                      : "bg-destructive/15 text-destructive",
                 )}
               >
                 {pct(r.percentage)}

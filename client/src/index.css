@@ -98,3 +98,23 @@
   background-clip: content-box;
   border: 2px solid transparent;
 }
+/* Visible keyboard focus everywhere (components can still override with
+   focus-visible:outline-none / ring utilities, which win in the cascade) */
+@layer base {
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring) / 0.85);
+    outline-offset: 2px;
+  }
+}
+
+/* Respect the OS "reduce motion" setting: collapse animations & transitions */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

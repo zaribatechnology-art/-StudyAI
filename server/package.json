@@ -9,23 +9,33 @@
   "scripts": {
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
+    "test": "node --test",
+    "lint": "eslint . --max-warnings=0",
+    "format": "prettier --write \"src/**/*.js\" \"eslint.config.js\"",
+    "format:check": "prettier --check \"src/**/*.js\" \"eslint.config.js\"",
     "db:generate": "prisma generate",
     "db:push": "prisma db push"
   },
   "dependencies": {
-    "@google/generative-ai": "^0.21.0",
     "@prisma/client": "^5.22.0",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
-    "express": "^4.19.2",
-    "jimp": "^0.22.12",
+    "express": "^4.22.3",
+    "groq-sdk": "^1.6.0",
     "jsonwebtoken": "^9.0.2",
-    "multer": "^1.4.5-lts.1",
+    "multer": "^2.5.0",
     "prisma": "^5.22.0",
-    "zod": "^3.23.8"
+    "sharp": "^0.35.6",
+    "zod": "^4.6.7"
   },
-  "devDependencies": {},
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.12.0",
+    "eslint-config-prettier": "^10.1.8",
+    "globals": "^17.13.0",
+    "prettier": "^3.9.9"
+  },
   "allowScripts": {
     "@prisma/client@5.22.0": true,
     "prisma@5.22.0": true,

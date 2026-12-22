@@ -2,8 +2,9 @@ import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { requireAuth } from "../middleware/auth.js";
-import { aiIsConfigured, generateSummary } from "../lib/gemini.js";
+import { aiIsConfigured, generateSummary } from "../lib/groq.js";
 import { fromJson } from "../util/json.js";
+import { ensureAiBudget } from "../util/usage.js";
 
 const router = Router();
 
@@ -15,10 +16,19 @@ const summarySchema = z.object({
 router.post("/books/:bookId/summary", requireAuth, async (req, res, next) => {
   try {
     const data = summarySchema.parse(req.body ?? {});
-    const book = await prisma.book.findFirst({ where: { id: req.params.bookId, userId: req.userId } });
+    const book = await prisma.book.findFirst({
+      where: { id: req.params.bookId, userId: req.userId },
+    });
     if (!book) return res.status(404).json({ error: "Book not found" });
     if (!aiIsConfigured()) {
-      return res.status(503).json({ error: "The AI isn't available right now. Please try again in a little while." });
+      return res
+        .status(503)
+        .json({ error: "The AI isn't available right now. Please try again in a little while." });
+    }
+    try {
+      ensureAiBudget(req.userId);
+    } catch (err) {
+      return res.status(429).json({ error: err.message });
     }
 
     const allPages = (fromJson(book.pages, []) || []).filter((p) => p && Number(p.n) >= 1);
@@ -34,13 +44,15 @@ router.post("/books/:bookId/summary", requireAuth, async (req, res, next) => {
 
     if (!selected.length) {
       return res.status(400).json({
-        error: "No readable text found in this page range. Try a wider range or re-upload the book.",
+        error:
+          "No readable text found in this page range. Try a wider range or re-upload the book.",
       });
     }
 
     const result = await generateSummary(selected, {
       subject: book.subject,
       chapters: fromJson(book.chapters, []) || [],
+      userId: req.userId,
     });
     res.json(result);
   } catch (err) {

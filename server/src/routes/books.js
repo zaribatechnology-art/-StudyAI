@@ -2,8 +2,9 @@ import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { requireAuth } from "../middleware/auth.js";
-import { aiIsConfigured, detectStartAndChapters } from "../lib/gemini.js";
+import { aiIsConfigured, detectStartAndChapters } from "../lib/groq.js";
 import { toJson, fromJson } from "../util/json.js";
+import { ensureAiBudget } from "../util/usage.js";
 
 const router = Router();
 
@@ -66,14 +67,18 @@ router.post("/books", requireAuth, async (req, res, next) => {
     });
     res.status(201).json({ book: sanitizeBook(book, { full: true }) });
   } catch (err) {
-    if (err.name === "ZodError") return res.status(400).json({ error: err.issues?.[0]?.message || "Invalid input" });
+    if (err.name === "ZodError")
+      return res.status(400).json({ error: err.issues?.[0]?.message || "Invalid input" });
     next(err);
   }
 });
 
 router.get("/books", requireAuth, async (req, res, next) => {
   try {
-    const books = await prisma.book.findMany({ where: { userId: req.userId }, orderBy: { createdAt: "desc" } });
+    const books = await prisma.book.findMany({
+      where: { userId: req.userId },
+      orderBy: { createdAt: "desc" },
+    });
     res.json({ books: books.map((b) => sanitizeBook(b)) });
   } catch (err) {
     next(err);
@@ -125,13 +130,30 @@ router.post("/books/:id/analyze", requireAuth, async (req, res, next) => {
     const book = await ownBook(req, res);
     if (!book) return;
     if (!aiIsConfigured()) {
-      return res.status(503).json({ error: "The AI isn't available right now. You can still set the start page manually and try the AI again in a little while." });
+      return res.status(503).json({
+        error:
+          "The AI isn't available right now. You can still set the start page manually and try the AI again in a little while.",
+      });
     }
-    const samplePages = (Array.isArray(book.pages) ? book.pages : [])
+    try {
+      ensureAiBudget(req.userId);
+    } catch (err) {
+      return res.status(429).json({ error: err.message });
+    }
+    // book.pages is stored as a JSON string — parse before sampling, otherwise
+    // the analyzer always receives an empty page list.
+    const samplePages = (fromJson(book.pages, []) || [])
       .slice(0, 30)
       .map((p) => ({ n: p.n, text: String(p.text || "").slice(0, 3500) }));
 
-    const result = await detectStartAndChapters(samplePages);
+    if (!samplePages.some((p) => String(p.text || "").trim())) {
+      return res.status(400).json({
+        error:
+          "No readable text was extracted from this book, so the AI can't analyze it yet. Re-upload it as selectable text or photos of the pages.",
+      });
+    }
+
+    const result = await detectStartAndChapters(samplePages, { userId: req.userId });
     const currentChapters = fromJson(book.chapters, []) || [];
     const allPages = Array.isArray(book.pages) ? book.pages : [];
     const maxPage = Math.max(...allPages.map((p) => Number(p.n) || 0), book.totalPages || 1);
@@ -147,7 +169,8 @@ router.post("/books/:id/analyze", requireAuth, async (req, res, next) => {
     };
     const detectedStart = Number(result.contentStartsAtPage) || 0;
     // If the model points past the last real page its guess is untrustworthy — start at 1.
-    const contentStart = detectedStart > maxPage ? 1 : Math.max(1, Math.min(detectedStart || 1, maxPage));
+    const contentStart =
+      detectedStart > maxPage ? 1 : Math.max(1, Math.min(detectedStart || 1, maxPage));
     const chaptersArr =
       Array.isArray(result.chapters) && result.chapters.length
         ? result.chapters.map(clampChapter).filter(Boolean)

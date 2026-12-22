@@ -1,8 +1,8 @@
 import { Routes, Route, Navigate } from "react-router-dom";
+import { MotionConfig } from "framer-motion";
 
 import { AuthProvider } from "@/context/AuthContext";
 import { ThemeProvider } from "@/context/ThemeContext";
-import { TooltipProvider } from "@/components/ui/tooltip";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import AppShell from "@/components/AppShell";
 
@@ -20,9 +20,9 @@ import ChatPage from "@/pages/ChatPage";
 
 export default function App() {
   return (
-    <ThemeProvider>
-      <AuthProvider>
-        <TooltipProvider delayDuration={200}>
+    <MotionConfig reducedMotion="user">
+      <ThemeProvider>
+        <AuthProvider>
           <Routes>
             <Route path="/auth" element={<AuthPage />} />
 
@@ -48,8 +48,8 @@ export default function App() {
 
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
-        </TooltipProvider>
-      </AuthProvider>
-    </ThemeProvider>
+        </AuthProvider>
+      </ThemeProvider>
+    </MotionConfig>
   );
 }

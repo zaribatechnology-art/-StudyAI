@@ -32,7 +32,9 @@ export function ThemeProvider({ children }) {
   };
 
   return (
-    <ThemeContext.Provider value={{ theme, setTheme: set, resolvedTheme: theme === "system" ? getSystemTheme() : theme }}>
+    <ThemeContext.Provider
+      value={{ theme, setTheme: set, resolvedTheme: theme === "system" ? getSystemTheme() : theme }}
+    >
       {children}
     </ThemeContext.Provider>
   );

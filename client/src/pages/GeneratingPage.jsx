@@ -24,7 +24,7 @@ export default function GeneratingPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
 
-  const { data } = useQuery({
+  const { data, error: loadError } = useQuery({
     queryKey: ["quiz", quizId],
     queryFn: () => api(`/api/quizzes/${quizId}`),
   });
@@ -68,6 +68,9 @@ export default function GeneratingPage() {
               return next;
             });
           } else if (event === "done") {
+            qc.invalidateQueries({ queryKey: ["quiz", quizId] });
+            qc.invalidateQueries({ queryKey: ["book-quizzes"] });
+            qc.invalidateQueries({ queryKey: ["books"] });
             qc.invalidateQueries({ queryKey: ["usage"] });
             setDone(true);
             setTotal(payload?.count || total);
@@ -114,6 +117,7 @@ export default function GeneratingPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quiz?.id, retryAttempt]);
 
+  if (loadError && !quiz) return <p role="alert">{loadError.message}</p>;
   const pctVal = total ? Math.min(100, Math.round((questions.length / total) * 100)) : 0;
 
   return (
@@ -121,7 +125,9 @@ export default function GeneratingPage() {
       <div className="flex items-center gap-3">
         <motion.div
           animate={done ? { scale: 0.85, opacity: 0.5 } : { rotate: 360 }}
-          transition={done ? { duration: 0.3 } : { repeat: Infinity, duration: 2.5, ease: "linear" }}
+          transition={
+            done ? { duration: 0.3 } : { repeat: Infinity, duration: 2.5, ease: "linear" }
+          }
           className="flex h-12 w-12 items-center justify-center rounded-xl bg-primary/10 text-primary"
         >
           <Sparkles className="h-6 w-6" />
@@ -144,10 +150,20 @@ export default function GeneratingPage() {
             <Button
               size="sm"
               variant="outline"
-              onClick={() => {
+              onClick={async () => {
                 retries.current = 0;
                 setError("");
                 setNextRetry(null);
+                // A hard-failed quiz must be reset on the server first,
+                // otherwise the stream immediately returns the same failure.
+                if (quiz?.status === "failed") {
+                  try {
+                    await api(`/api/quizzes/${quizId}/retry`, { method: "POST" });
+                  } catch (err) {
+                    toast.error(err.message);
+                    return;
+                  }
+                }
                 setRetryAttempt((n) => n + 1);
               }}
             >
@@ -170,7 +186,9 @@ export default function GeneratingPage() {
         <div className="space-y-3">
           <div className="flex items-center justify-between text-sm">
             <span className="font-medium">
-              {phase === "preparing" ? "Preparing content…" : "Studying your book and writing questions…"}
+              {phase === "preparing"
+                ? "Preparing content…"
+                : "Studying your book and writing questions…"}
             </span>
             <span className="text-muted-foreground">
               {questions.length} / {total ?? "…"}
@@ -218,7 +236,11 @@ export default function GeneratingPage() {
             ))}
             <div className="flex items-center justify-center gap-2 py-4 text-sm text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" />
-              {error ? "Trying to recover…" : phase === "preparing" ? "Scanning pages…" : "Writing questions…"}
+              {error
+                ? "Trying to recover…"
+                : phase === "preparing"
+                  ? "Scanning pages…"
+                  : "Writing questions…"}
             </div>
           </>
         )}

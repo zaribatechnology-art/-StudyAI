@@ -1,6 +1,6 @@
 import { Router } from "express";
 import multer from "multer";
-import Jimp from "jimp";
+import sharp from "sharp";
 import { requireAuth } from "../middleware/auth.js";
 
 const router = Router();
@@ -8,10 +8,10 @@ const router = Router();
 const storage = multer.memoryStorage();
 const upload = multer({
   storage,
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB max
+  limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 0 },
   fileFilter: (_req, file, cb) => {
     const ok = /^image\/(jpeg|png|webp)$/i.test(file.mimetype);
-    cb(ok ? null : new Error("Only JPG, PNG and WebP images are allowed"), ok);
+    cb(null, ok);
   },
 });
 
@@ -19,21 +19,21 @@ const upload = multer({
  * Optional custom-cover upload. Validates type + size server-side, resizes to a
  * 360px-wide JPEG thumb, and returns it as a data URL for storage.
  */
-router.post("/upload/cover", requireAuth, upload.single("file"), async (req, res, next) => {
+router.post("/upload/cover", requireAuth, upload.single("file"), async (req, res) => {
   try {
-    if (!req.file) return res.status(400).json({ error: "No file uploaded" });
-    const image = await Jimp.read(req.file.buffer);
-    image.scaleToFit(360, 480).quality(70).grayscale(false);
-    const buffer = await image.getBufferAsync(Jimp.MIME_JPEG);
+    if (!req.file) return res.status(415).json({ error: "Select a JPG, PNG or WebP image" });
+    const image = sharp(req.file.buffer, { limitInputPixels: 25000000 });
+    if (!["jpeg", "png", "webp"].includes((await image.metadata()).format)) {
+      return res.status(415).json({ error: "Unsupported image format" });
+    }
+    const buffer = await image
+      .rotate()
+      .resize(360, 480, { fit: "inside" })
+      .jpeg({ quality: 70 })
+      .toBuffer();
     res.json({ dataUrl: `data:image/jpeg;base64,${buffer.toString("base64")}` });
-  } catch (err) {
-    if (err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE") {
-      return res.status(413).json({ error: "File too large — maximum 5 MB" });
-    }
-    if (err.message?.includes("Only JPG")) {
-      return res.status(415).json({ error: err.message });
-    }
-    next(err);
+  } catch {
+    res.status(400).json({ error: "Invalid image or image exceeds 25 megapixels" });
   }
 });
 

@@ -62,6 +62,8 @@ export default function ResultsPage() {
           count: quiz.count,
           types: quiz.types.split(","),
           difficulty: quiz.difficulty,
+          subject: quiz.subject || undefined,
+          topics: Array.isArray(quiz.topics) && quiz.topics.length ? quiz.topics : undefined,
           timerMin: quiz.timerMin,
         },
       }),
@@ -85,7 +87,12 @@ export default function ResultsPage() {
     if (!questions || !wrong.size) return;
     const missed = questions.filter((_, i) => wrong.has(i));
     navigate(`/quiz/${quiz?.id}/take`, {
-      state: { questions: missed, quizId: quiz?.id },
+      state: {
+        questions: missed,
+        indices: questions.flatMap((_, i) => (wrong.has(i) ? [result.indices?.[i] ?? i] : [])),
+        quizId: quiz?.id,
+        bookId: quiz?.bookId || result.bookId,
+      },
     });
   };
 
@@ -93,7 +100,7 @@ export default function ResultsPage() {
     setExporting(true);
     try {
       const { jsPDF } = await import("jspdf");
-      const autoTable = (await import("jspdf-autotable")).default;
+      const { autoTable } = await import("jspdf-autotable");
       const doc = new jsPDF({ unit: "pt", format: "a4" });
 
       doc.setFontSize(16);
@@ -105,7 +112,7 @@ export default function ResultsPage() {
       doc.text(
         `Quiz review — ${formatDateTime(result.createdAt)} — Score ${result.score}/${result.total} (${pct(result.percentage)})`,
         40,
-        58
+        58,
       );
 
       const body = [];
@@ -113,7 +120,9 @@ export default function ResultsPage() {
         questions.forEach((q, i) => {
           const user = answers[i];
           const userText =
-            typeof user === "number" && q.options?.[user] != null ? `Option ${String.fromCharCode(65 + user)}: ${q.options[user]}` : String(user ?? "(no answer)");
+            typeof user === "number" && q.options?.[user] != null
+              ? `Option ${String.fromCharCode(65 + user)}: ${q.options[user]}`
+              : String(user ?? "(no answer)");
           const correct = !wrong.has(i);
           body.push([
             `${i + 1}. ${q.stem}`,
@@ -140,7 +149,9 @@ export default function ResultsPage() {
           }
         },
       });
-      doc.save(`studyai-${(result.book?.title || "quiz").replace(/[^\w]+/g, "-").slice(0, 40)}.pdf`);
+      doc.save(
+        `studyai-${(result.book?.title || "quiz").replace(/[^\w]+/g, "-").slice(0, 40)}.pdf`,
+      );
       toast.success("PDF exported");
     } catch (err) {
       toast.error("Could not export PDF");
@@ -151,6 +162,7 @@ export default function ResultsPage() {
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
+      <h1 className="sr-only">Quiz results</h1>
       {/* Score hero */}
       <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}>
         <Card className="overflow-hidden">
@@ -166,7 +178,9 @@ export default function ResultsPage() {
             >
               <div className="flex h-28 w-28 flex-col items-center justify-center rounded-full bg-card">
                 <span className="text-3xl font-extrabold">{pct(result.percentage)}</span>
-                <span className="text-xs text-muted-foreground">{result.score} / {result.total}</span>
+                <span className="text-xs text-muted-foreground">
+                  {result.score} / {result.total}
+                </span>
               </div>
             </motion.div>
             <div className="flex items-center gap-2">
@@ -174,10 +188,18 @@ export default function ResultsPage() {
               <p className="font-medium">{messageFor(result.percentage)}</p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2">
-              <Badge variant="secondary"><BookOpen className="h-3 w-3" /> {result.book?.title}</Badge>
-              {quiz && <Badge variant="outline">pages {quiz.startPage}–{quiz.endPage}</Badge>}
+              <Badge variant="secondary">
+                <BookOpen className="h-3 w-3" /> {result.book?.title}
+              </Badge>
+              {quiz && (
+                <Badge variant="outline">
+                  pages {quiz.startPage}–{quiz.endPage}
+                </Badge>
+              )}
               <Badge variant="outline">{formatDateTime(result.createdAt)}</Badge>
-              {result.timeTaken != null && <Badge variant="outline">{Math.round(result.timeTaken / 60)} min</Badge>}
+              {result.timeTaken != null && (
+                <Badge variant="outline">{Math.round(result.timeTaken / 60)} min</Badge>
+              )}
             </div>
           </div>
         </Card>
@@ -201,13 +223,16 @@ export default function ResultsPage() {
         <ActionButton
           icon={<FileDown className="h-4 w-4" />}
           label="Export PDF"
+          disabled={!questions}
           loading={exporting}
           onClick={exportPdf}
         />
         <ActionButton
           icon={<BookOpen className="h-4 w-4" />}
           label="Open book"
-          onClick={() => quiz?.bookId && navigate(`/books/${quiz.bookId}`)}
+          onClick={() =>
+            (quiz?.bookId || result.bookId) && navigate(`/books/${quiz?.bookId || result.bookId}`)
+          }
         />
       </div>
 
@@ -218,7 +243,10 @@ export default function ResultsPage() {
         </CardHeader>
         <CardContent className="space-y-4">
           {!questions ? (
-            <p className="text-sm text-muted-foreground">The original quiz is no longer available.</p>
+            <p className="text-sm text-muted-foreground">
+              The original quiz was deleted, so question review isn't available for this attempt.
+              Your score and history are still saved.
+            </p>
           ) : (
             questions.map((q, i) => {
               const miss = wrong.has(i);
@@ -235,11 +263,17 @@ export default function ResultsPage() {
                   transition={{ delay: i * 0.03 }}
                   className={cn(
                     "rounded-xl border p-4",
-                    miss ? "border-destructive/40 bg-destructive/5" : "border-success/40 bg-success/5"
+                    miss
+                      ? "border-destructive/40 bg-destructive/5"
+                      : "border-success/40 bg-success/5",
                   )}
                 >
                   <div className="flex items-start gap-2">
-                    {miss ? <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-destructive" /> : <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-success" />}
+                    {miss ? (
+                      <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-destructive" />
+                    ) : (
+                      <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-success" />
+                    )}
                     <div className="min-w-0 flex-1 space-y-2">
                       <p className="text-sm font-medium leading-relaxed">
                         {i + 1}. {q.stem}
@@ -259,7 +293,9 @@ export default function ResultsPage() {
                         </div>
                       </div>
                       {q.explanation && (
-                        <p className="text-xs leading-relaxed text-muted-foreground">{q.explanation}</p>
+                        <p className="text-xs leading-relaxed text-muted-foreground">
+                          {q.explanation}
+                        </p>
                       )}
                     </div>
                   </div>

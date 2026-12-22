@@ -1,234 +1,40 @@
 # StudyAI
 
-Turn your textbooks into quizzes. Upload a PDF or photos of pages — StudyAI reads the material (in your browser, no huge uploads), finds where the real content begins, and generates quizzes, flashcards, chat and summaries powered by Google Gemini.
+StudyAI extracts text from PDFs and photos in the browser, then uses Groq to generate quizzes, flashcards, summaries and book chat. The API stores accounts, books and results in SQLite.
 
-## Features
+## Deploy
 
-- **Client-side extraction** — PDFs are parsed with `pdfjs-dist`, photos are OCR'd with `tesseract.js` in a Web Worker. Only lightweight text is ever sent to the server.
-- **Smart book initialization** — AI detects the first real content page (skipping cover/TOC/preface) and maps chapters, with manual override.
-- **Streaming quiz generation** — Gemini questions stream over Server-Sent Events and appear live as they're written. Parallel page-chunk processing, dedup and silent retries for malformed JSON.
-- **Rich quiz engine** — pick a **subject/course** and **topics**, and the AI studies the whole content like a professor before writing questions. 5–100 questions, 4 question types, difficulty, optional timer, flagging, instant feedback or end-of-quiz results.
-- **Actionable results** — score ring, per-question review with explanations + page references, "retry wrong questions", "new questions", PDF export.
-- **Dashboard & progress** — book library with generated covers, Recharts analytics (scores over time, per-book averages, weak topics).
-- **Extras** — 3D-flip flashcards with swipe navigation, streaming chat with clickable page references, on-demand summaries.
-- **Auth** — email + password (bcrypt + JWT) so every user only sees their own books.
-- **Polish** — shadcn/ui components, Framer Motion transitions, React Query caching, Sonner toasts, skeletons, system-aware dark mode, sticky mobile bottom nav.
+Use the same repository for both services. Replace the example domains with the actual production domains.
 
-## Tech stack
+1. **Vercel**: import the project, choose `client` as the root directory and **Vite** as the preset. Use Node 24, `npm run build` and output `dist`. Note the assigned production domain. `client/vercel.json` handles direct links and refreshes.
+2. **Render**: create a Blueprint from `render.yaml` at the repository root. It deploys only `server`, generates a JWT secret and mounts a **paid persistent disk** at `/var/data` for SQLite. Supply `GROQ_API_KEY` and `CLIENT_ORIGIN=https://your-app.vercel.app`. For an existing database, back it up and migrate it to `/var/data/studyai.db` before switching paths.
+3. Check that `https://your-api.onrender.com/api/health` returns `{"ok":true}`. On Vercel set `VITE_API_URL=https://your-api.onrender.com` (no `/api`) and redeploy. This public build variable routes requests and streaming responses directly to Render. Keep all secrets on Render.
+4. Register, upload a book, generate a quiz, finish it and refresh the results page. If you add a custom domain, update `CLIENT_ORIGIN` on Render. Multiple exact origins can be separated by commas.
 
-| Layer    | Tech |
-|----------|------|
-| Frontend | React 18 + Vite 5 + Tailwind CSS 3 + shadcn/ui + Framer Motion + React Query + Recharts |
-| Backend  | Node.js + Express (ESM) |
-| Storage  | SQLite via Prisma ORM |
-| AI       | Google Gemini (streaming) |
-| Auth     | bcryptjs + JWT |
+## Local development
 
-## Folder structure
+Use Node 24 and npm. Copy `server/.env.example` to `server/.env`, set a long random `JWT_SECRET` and add your [Groq API key](https://console.groq.com/keys). Leave `VITE_API_URL` blank locally to use the Vite proxy.
 
-```
-StudyAI/
-├── README.md
-├── .gitignore
-├── server/
-│   ├── package.json
-│   ├── .env.example           ← copy to .env and fill in
-│   ├── prisma/
-│   │   └── schema.prisma      ← database schema
-│   └── src/
-│       ├── index.js           ← Express app
-│       ├── lib/
-│       │   ├── prisma.js      ← Prisma client
-│       │   └── gemini.js      ← Gemini calls, JSONL streaming parser
-│       ├── middleware/
-│       │   ├── auth.js        ← JWT sign/verify
-│       │   └── error.js       ← 404 + error handler
-│       ├── routes/
-│       │   ├── auth.js        ← register / login / me
-│       │   ├── books.js       ← CRUD + start-page analysis
-│       │   ├── quizzes.js     ← create + SSE live generation
-│       │   ├── results.js     ← save results + stats endpoint
-│       │   ├── chat.js        ← streaming chat with page refs
-│       │   ├── summary.js     ← on-demand summaries
-│       │   └── upload.js      ← optional cover upload (multer + jimp)
-│       └── util/
-│           └── sse.js         ← Server-Sent Events helper
-└── client/
-    ├── package.json
-    ├── vite.config.js         ← dev proxy /api → :5000
-    ├── tailwind.config.js
-    ├── index.html
-    ├── components.json        ← shadcn/ui config
-    └── src/
-        ├── main.jsx           ← entry (QueryClient, Router, Toaster)
-        ├── App.jsx            ← routes + layout
-        ├── index.css          ← Tailwind + shadcn theme vars
-        ├── context/
-        │   ├── AuthContext.jsx
-        │   └── ThemeContext.jsx
-        ├── lib/
-        │   ├── api.js         ← fetch wrapper + SSE client
-        │   ├── extract.js     ← pdfjs + tesseract + thumbnails
-        │   └── utils.js       ← cn(), helpers
-        ├── components/
-        │   ├── AppShell.jsx   ← header + mobile bottom nav
-        │   ├── BookCover.jsx
-        │   ├── Dropzone.jsx
-        │   ├── ProtectedRoute.jsx
-        │   └── ui/            ← shadcn/ui primitives
-        └── pages/
-            ├── AuthPage.jsx
-            ├── LibraryPage.jsx
-            ├── UploadPage.jsx       ← 4-step upload wizard
-            ├── BookDetailPage.jsx   ← quiz builder + chapters + summary
-            ├── GeneratingPage.jsx   ← live SSE question stream
-            ├── TakeQuizPage.jsx     ← one question at a time
-            ├── ResultsPage.jsx      ← review + retry + PDF export
-            ├── HistoryPage.jsx
-            ├── ProgressPage.jsx     ← Recharts analytics
-            ├── FlashcardsPage.jsx   ← 3D flip cards
-            └── ChatPage.jsx         ← streaming chat
+From the repository root:
+
+```sh
+npm --prefix server ci
+npm --prefix server run db:generate
+npm --prefix server run db:push
+npm --prefix server run dev
 ```
 
-## Prisma database schema
+In another terminal:
 
-```prisma
-model User {
-  id           String   @id @default(cuid())
-  email        String   @unique
-  password     String
-  name         String
-  createdAt    DateTime @default(now())
-  books        Book[]
-  quizResults  QuizResult[]
-  chatMessages ChatMessage[]
-}
-
-model Book {
-  id               String   @id @default(cuid())
-  title            String
-  author           String?
-  totalPages       Int
-  pages            String   @default("[]") // JSON-as-string: [{ n: number, text: string }]
-  coverDataUrl     String?
-  coverColor       String   @default("#6366f1")
-  contentStartPage Int      @default(1)
-  chapters         String? // JSON-as-string: [{ title, startPage, endPage }]
-  subject          String? // course / subject, e.g. "Biology 101"
-  initialized      Boolean  @default(false)
-  createdAt        DateTime @default(now())
-  userId           String
-  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  quizzes          Quiz[]
-  quizResults      QuizResult[]
-  chatMessages     ChatMessage[]
-}
-
-model Quiz {
-  id         String   @id @default(cuid())
-  title      String?
-  startPage  Int
-  endPage    Int
-  count      Int
-  types      String // "multiple_choice,true_false,..."
-  difficulty String
-  subject    String? // subject context used by the generator
-  timerMin   Int?
-  status     String   @default("pending") // pending | done | failed
-  questions  String?  // JSON-as-string: [{ id, type, difficulty, stem, options, answer, explanation, page }]
-  error      String?
-  createdAt  DateTime @default(now())
-  bookId     String
-  book       Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
-  results    QuizResult[]
-}
-
-model QuizResult {
-  id         String   @id @default(cuid())
-  score      Int
-  total      Int
-  percentage Float
-  answers    Json
-  wrongIds   Json
-  timeTaken  Int?
-  createdAt  DateTime @default(now())
-  userId     String
-  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  quizId     String?
-  quiz       Quiz?    @relation(fields: [quizId], references: [id], onDelete: Cascade)
-  bookId     String?
-  book       Book?    @relation(fields: [bookId], references: [id], onDelete: Cascade)
-}
-
-model ChatMessage {
-  id        String   @id @default(cuid())
-  role      String   // user | model
-  content   String
-  pages     Json?
-  createdAt DateTime @default(now())
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  bookId    String
-  book      Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
-}
+```sh
+npm --prefix client ci
+npm --prefix client run dev
 ```
 
-## Setup (exact steps)
+Open http://localhost:5173. The API listens on port 5000.
 
-Requirements: **Node.js 18+** and npm.
+## Project layout and checks
 
-### 1. Backend
-
-```bash
-cd server
-cp .env.example .env        # Windows: copy .env.example .env
-```
-
-Edit `server/.env` and set:
-
-```
-JWT_SECRET="<a long random string>"
-GEMINI_API_KEY="<your Gemini API key from https://aistudio.google.com/apikey>"
-```
-
-Then install, build the Prisma client and create the SQLite database:
-
-```bash
-npm install
-npm run db:generate      # prisma generate
-npm run db:push          # prisma db push — creates prisma/dev.db
-npm run dev              # starts the API on http://localhost:5000
-```
-
-### 2. Frontend (new terminal)
-
-```bash
-cd client
-npm install
-npm run dev              # starts Vite on http://localhost:5173
-```
-
-Open **http://localhost:5173**, create an account, upload a PDF (or photos), and go.
-
-### 3. Production build
-
-```bash
-cd client && npm run build && npm run preview   # serves the built app on :4173 (proxy is dev-only)
-cd server  && npm start                         # serves the API on :5000
-```
-
-## API notes
-
-- All book/quiz/chat routes are behind JWT (`Authorization: Bearer <token>`).
-- Everything time-consuming is streamed: quiz generation (`GET /api/quizzes/:id/events`) and chat (`POST /api/books/:id/chat`) are Server-Sent Event responses.
-- Request bodies are validated with Zod; JSON body limit is 80 MB (large enough for extracted page text).
-- Cover uploads go through multer (5 MB limit, JPG/PNG/WebP only) and are resized with Jimp.
-- No payments, subscriptions, or usage limits.
-
-## How the speed optimizations work
-
-1. **PDFs never upload.** `client/src/lib/extract.js` runs pdf.js locally and sends only strings.
-2. **OCR runs in a Web Worker.** Tesseract.js processes up to 20 images sequentially without freezing the UI, with per-page progress.
-3. **AI streams.** The server asks Gemini for JSONL and re-emits each complete question over SSE as it arrives — no 30-second blank screen.
-4. **Topic-first generation.** Content is split by chapter/topic (falling back to character chunks) and fed to the model as a professor with the subject context. Front matter (cover, TOC, preface) is skipped automatically; AI page guesses are clamped to the real page set. A silent background retry tops up any lost questions.
-5. **Data stays fresh.** React Query caches book/quiz/results so navigating around is instant.
+- `client/src/pages` contains screens; `components` contains shared UI; `lib/api.js` handles JSON requests, authentication headers and streaming.
+- `server/src/routes` contains API endpoints; `lib` contains Prisma and Groq integrations; `server/prisma/schema.prisma` defines the database.
+- In each package run `npm run lint` and `npm run format:check`. Run `npm test` in `server` for isolated SQLite tests with a simulated AI provider, and `npm run build` in `client` for the production build.
